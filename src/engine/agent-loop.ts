@@ -38,6 +38,8 @@ import { TEMPLATES, findTemplate, industryOf } from "./registry";
 import { PERSONALITIES } from "./motion-craft";
 import { askConcierge } from "./concierge";
 import { VOICES, VOICE_VALUES } from "./voices";
+import { discoverCapabilitiesAsync, renderDiscoveryContext, type CapabilityDiscovery } from "./universal";
+import { completeTextLocalFirst } from "./universal/provider";
 
 /* ── the contracts ─────────────────────────────────────────────────── */
 
@@ -76,6 +78,8 @@ export interface EngineResult {
   trace: TraceStep[];
   /** human-readable notes about what the engine remembered */
   memory: string[];
+  /** Full-catalogue discovery evidence for this request. */
+  discovery?: CapabilityDiscovery;
 }
 
 export interface EngineContext {
@@ -179,31 +183,37 @@ function parseJson(raw: string): Record<string, unknown> | null {
   }
 }
 
-async function complete(zai: Awaited<ReturnType<typeof ZAI.create>>, system: string, user: string): Promise<string> {
-  /* one quiet retry on 429s — the parallel round fires three calls and
-     the API occasionally throttles; a short backoff absorbs it without
-     the user ever knowing */
-  for (let attempt = 0; attempt < 3; attempt++) {
-    try {
-      const completion = await zai.chat.completions.create({
-        messages: [
-          { role: "assistant", content: system },
-          { role: "user", content: user },
-        ],
-        thinking: { type: "disabled" },
-      });
-      return completion.choices[0]?.message?.content?.trim() ?? "";
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      const throttled = /429|too many requests|rate limit/i.test(msg);
-      if (throttled && attempt < 2) {
-        await new Promise((r) => setTimeout(r, 1200 * (attempt + 1) ** 2));
-        continue;
+async function complete(
+  zai: Awaited<ReturnType<typeof ZAI.create>> | null,
+  system: string,
+  user: string,
+): Promise<string> {
+  const messages = [
+    { role: "assistant" as const, content: system },
+    { role: "user" as const, content: user },
+  ];
+  const result = await completeTextLocalFirst(messages, async () => {
+    const client = zai ?? await ZAI.create();
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        const completion = await client.chat.completions.create({
+          messages,
+          thinking: { type: "disabled" },
+        });
+        return completion.choices[0]?.message?.content?.trim() ?? "";
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        const throttled = /429|too many requests|rate limit/i.test(msg);
+        if (throttled && attempt < 2) {
+          await new Promise((r) => setTimeout(r, 1200 * (attempt + 1) ** 2));
+          continue;
+        }
+        throw err;
       }
-      throw err;
     }
-  }
-  return "";
+    return "";
+  });
+  return result.content;
 }
 
 /* ── step 2 · the planner ──────────────────────────────────────────── */
@@ -429,9 +439,28 @@ export async function runEngine(input: EngineInput): Promise<EngineResult> {
     t0,
   );
 
-  const zai = await ZAI.create();
   const lastUser = [...input.messages].reverse().find((m) => m.role === "user");
   const userTurn = lastUser?.content ?? "";
+  const zai = process.env.CONNECT_LOCAL_LLM_URL ? null : await ZAI.create();
+
+  /* Every request scans the complete local capability catalogue. Discovery
+     is read-only; the planner selects a bounded subset for this task. */
+  t0 = Date.now();
+  const discovery = await discoverCapabilitiesAsync(userTurn, {
+    taskHint: input.hint === "site" ? "website-build" : undefined,
+    context: {
+      template: input.context.template ?? undefined,
+      business: input.context.business,
+      city: input.context.city,
+      brief: input.context.brief,
+    },
+  });
+  mark(
+    "discovery",
+    "Universal discovery — full catalogue scanned",
+    discovery.candidatesScanned + " capabilities scored · " + discovery.selectedCount + " selected · " + discovery.taskType + (discovery.ingestion ? " · " + discovery.ingestion.localDocuments + " local + " + discovery.ingestion.remoteDocuments + " imported skill documents · " + discovery.ingestion.scannedRepositories + "/" + discovery.ingestion.sourceRepositories + " repositories checked" : ""),
+    t0,
+  );
 
   /* 2 · PLAN — one fast call classifies + extracts facts */
   t0 = Date.now();
@@ -439,7 +468,7 @@ export async function runEngine(input: EngineInput): Promise<EngineResult> {
   try {
     const raw = await complete(
       zai,
-      plannerSystem(memory.lines, input.context, input.hint ?? null),
+      plannerSystem(memory.lines, input.context, input.hint ?? null) + "\n\n" + renderDiscoveryContext(discovery),
       input.messages.map((m) => `${m.role === "user" ? "USER" : "AGENT"}: ${m.content}`).slice(-8).join("\n"),
     );
     const parsed = parseJson(raw);
@@ -476,7 +505,7 @@ export async function runEngine(input: EngineInput): Promise<EngineResult> {
     try {
       const raw = await complete(
         zai,
-        `${plannerSystem(memory.lines, input.context, input.hint ?? null)}\n\nRespond with the FULL action JSON instead: for builds, merge the planner and designer roles into {"task":"build","business":"","city":"","persona":"","slug":"","motion":"","why":"","pitch":"","headline":"","tagline":"","cta":"","about":"","brief":""}.`,
+        `${plannerSystem(memory.lines, input.context, input.hint ?? null)}\n\n${renderDiscoveryContext(discovery)}\n\nRespond with the FULL action JSON instead: for builds, merge the planner and designer roles into {"task":"build","business":"","city":"","persona":"","slug":"","motion":"","why":"","pitch":"","headline":"","tagline":"","cta":"","about":"","brief":""}.`,
         userTurn,
       );
       const parsed = parseJson(raw);
@@ -492,7 +521,7 @@ export async function runEngine(input: EngineInput): Promise<EngineResult> {
         const site = verifySite(parsed, plan);
         if (site) {
           mark("plan", "Planner", "classified: build · fallback single-shot mode", t0);
-          return await finish(plan, site, str(parsed.answer, 1200) || null, trace, input, undefined, input.onStep);
+          return await finish(plan, site, str(parsed.answer, 1200) || null, trace, input, undefined, input.onStep, discovery);
         }
       }
     } catch {
@@ -503,6 +532,7 @@ export async function runEngine(input: EngineInput): Promise<EngineResult> {
       actions: [],
       trace,
       memory: [],
+      discovery,
     };
   }
 
@@ -529,7 +559,7 @@ export async function runEngine(input: EngineInput): Promise<EngineResult> {
     t0 = Date.now();
     const notes = await writeMemory(writes);
     mark("memory", notes.length ? "Memory written" : "Memory", notes.length ? notes.join(" · ") : "nothing new worth remembering", t0);
-    return { say, actions: [], trace, memory: notes };
+    return { say, actions: [], trace, memory: notes, discovery };
   }
 
   /* 3 · EXECUTE — build path: Designer ∥ Copywriter in parallel */
@@ -583,6 +613,7 @@ export async function runEngine(input: EngineInput): Promise<EngineResult> {
           actions: [],
           trace,
           memory: [],
+          discovery,
         };
       }
     } else {
@@ -604,7 +635,7 @@ export async function runEngine(input: EngineInput): Promise<EngineResult> {
   const rd = verifyRead(planner.read);
   if (planner.wants.includes("read") && rd) actions.push(rd);
 
-  return await finish(planner, site, planner.answer || null, trace, input, actions, input.onStep);
+  return await finish(planner, site, planner.answer || null, trace, input, actions, input.onStep, discovery);
 }
 
 /* ── steps 5+6 · memory + compose ──────────────────────────────────── */
@@ -629,6 +660,7 @@ async function finish(
   input: EngineInput,
   actions?: EngineAction[],
   emit?: (step: TraceStep) => void,
+  discovery?: CapabilityDiscovery,
 ): Promise<EngineResult> {
   let out: EngineAction[] = actions ?? (site ? [site] : []);
 
@@ -675,5 +707,5 @@ async function finish(
   /* the Generate button MUST yield a site action */
   if (input.hint === "site" && !out.some((a) => a.type === "site")) out = [];
 
-  return { say, actions: out.slice(0, 4), trace, memory: notes };
+  return { say, actions: out.slice(0, 4), trace, memory: notes, discovery };
 }

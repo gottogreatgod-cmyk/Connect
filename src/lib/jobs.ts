@@ -26,6 +26,9 @@ export type SkillId =
   | 'image-gen'
   | 'image-search'
   | 'video'
+  | 'universal-discovery'
+  | 'quality-audit'
+  | 'improvement-plan'
 
 export interface PipelineStep {
   skill: SkillId

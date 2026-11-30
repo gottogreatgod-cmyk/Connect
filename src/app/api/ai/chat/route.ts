@@ -1,5 +1,7 @@
 import { NextResponse } from "next/server";
 import ZAI from "z-ai-web-dev-sdk";
+import { discoverCapabilitiesAsync, renderDiscoveryContext } from "@/engine/universal";
+import { completeTextLocalFirst } from "@/engine/universal/provider";
 
 /**
  * POST /api/ai/chat — the LLM skill, synchronous.
@@ -10,7 +12,7 @@ import ZAI from "z-ai-web-dev-sdk";
  */
 
 export const runtime = "nodejs";
-export const maxDuration = 60;
+export const maxDuration = 120;
 
 interface ChatMessage {
   role: "user" | "assistant";
@@ -34,20 +36,30 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: "No message provided." }, { status: 400 });
     }
 
-    const zai = await ZAI.create();
+    const lastUser = [...history].reverse().find((message) => message.role === "user");
+    const query = lastUser?.content ?? "";
+    const discovery = await discoverCapabilitiesAsync(query);
+    const discoveryContext = renderDiscoveryContext(discovery);
     const seed =
       typeof system === "string" && system.trim().length > 0
-        ? [{ role: "assistant" as const, content: system.slice(0, 4000) }]
-        : [];
+        ? [{ role: "assistant" as const, content: system.slice(0, 4000) + "\n\n" + discoveryContext }]
+        : [{ role: "assistant" as const, content: discoveryContext }];
 
-    const completion = await zai.chat.completions.create({
-      messages: [...seed, ...history],
-      thinking: { type: "disabled" },
-    });
+    const completion = await completeTextLocalFirst(
+      [...seed, ...history],
+      async () => {
+        const zai = await ZAI.create();
+        const remote = await zai.chat.completions.create({
+          messages: [...seed, ...history],
+          thinking: { type: "disabled" },
+        });
+        return remote.choices[0]?.message?.content?.trim() ?? "";
+      },
+    );
 
-    const reply = completion.choices[0]?.message?.content?.trim();
+    const reply = completion.content.trim();
     if (!reply) throw new Error("empty completion");
-    return NextResponse.json({ reply });
+    return NextResponse.json({ reply, discovery: { taskType: discovery.taskType, catalogueCount: discovery.catalogueCount, selectedCount: discovery.selectedCount, ingestion: discovery.ingestion, scoreWeights: discovery.scoreWeights } });
   } catch (error) {
     console.error("[ai/chat] error:", error);
     return NextResponse.json(

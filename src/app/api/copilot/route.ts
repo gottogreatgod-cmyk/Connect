@@ -10,6 +10,8 @@ import {
 } from '@/lib/jobs'
 import { getCatalogModule, getCatalogVariant, MODULE_CATALOG } from '@/data/module-catalog'
 import type { ModuleInstance, VariantId } from '@/modules/types'
+import { discoverCapabilitiesAsync, renderDiscoveryContext, auditModuleComposition } from '@/engine/universal'
+import { completeTextLocalFirst } from '@/engine/universal/provider'
 
 export const dynamic = 'force-dynamic'
 
@@ -123,6 +125,18 @@ async function runBuildJob(jobId: string, body: BuildBody) {
   const brief = (body.brief ?? '').trim().slice(0, 1500)
 
   try {
+    const discoveryIndex = job.steps.findIndex((step) => step.skill === 'universal-discovery')
+    const discovery = await discoverCapabilitiesAsync(brief, {
+      taskHint: 'website-build',
+      context: { referenceUrl: body.url ?? '', customImagery: String(Boolean(body.customImagery)) },
+    })
+    if (discoveryIndex >= 0) {
+      updateStep(jobId, discoveryIndex, { status: 'running' })
+      updateStep(jobId, discoveryIndex, {
+        status: 'done',
+        detail: discovery.candidatesScanned + ' capabilities scored · ' + discovery.selectedCount + ' selected · ' + (discovery.ingestion?.localDocuments ?? 0) + ' local + ' + (discovery.ingestion?.remoteDocuments ?? 0) + ' imported skills indexed',
+      })
+    }
     /* ---- Step: page reader (existing site) ---- */
     let siteContext = ''
     const readerIndex = job.steps.findIndex((step) => step.skill === 'page-reader')
@@ -198,23 +212,30 @@ Respond with STRICT JSON only — no markdown fences, no commentary. Shape:
     }
     const context = contextParts.filter(Boolean).join('\n\n')
 
-    const userPrompt = `CATALOG:\n${JSON.stringify(buildCatalogForPrompt())}\n\nBRIEF:\n${brief}${context ? `\n\nCONTEXT:\n${context}` : ''}`
+    const capabilityContext = renderDiscoveryContext(discovery)
+    const userPrompt = `CATALOG:\n${JSON.stringify(buildCatalogForPrompt())}\n\nBRIEF:\n${brief}${context ? `\n\nCONTEXT:\n${context}` : ''}\n\nUNIVERSAL CAPABILITY DISCOVERY:\n${capabilityContext}\n\nChoose only modules that exist in the supplied catalogue. The discovery list is broad context, not permission to invent components or claim that advisory audits have run.`
 
-    const zai = await getZAI()
     let plan: Plan | undefined
     let lastError: unknown
     for (let attempt = 0; attempt < 2 && !plan; attempt++) {
-      const completion = await zai.chat.completions.create({
-        messages: [
-          { role: 'assistant', content: systemPrompt },
-          {
-            role: 'user',
-            content: attempt === 0 ? userPrompt : `${userPrompt}\n\nYour previous reply was not valid JSON (${String(lastError).slice(0, 200)}). Reply again with STRICT JSON only.`,
-          },
-        ],
-        thinking: { type: 'disabled' },
-      })
-      const text = completion.choices[0]?.message?.content ?? ''
+      const prompt = attempt === 0
+        ? userPrompt
+        : userPrompt + "\n\nYour previous reply was not valid JSON (" + String(lastError).slice(0, 200) + "). Reply again with STRICT JSON only."
+      const completion = await completeTextLocalFirst(
+        [{ role: "assistant", content: systemPrompt }, { role: "user", content: prompt }],
+        async () => {
+          const zai = await getZAI()
+          const remote = await zai.chat.completions.create({
+            messages: [
+              { role: "assistant", content: systemPrompt },
+              { role: "user", content: prompt },
+            ],
+            thinking: { type: "disabled" },
+          })
+          return remote.choices[0]?.message?.content ?? ""
+        },
+      )
+      const text = completion.content
       try {
         plan = extractJson(text) as Plan
       } catch (err) {
@@ -330,9 +351,26 @@ Respond with STRICT JSON only — no markdown fences, no commentary. Shape:
       throw new Error('The plan contained no known modules. Please try again.')
     }
 
+    const auditIndex = job.steps.findIndex((step) => step.skill === 'quality-audit')
+    if (auditIndex >= 0) updateStep(jobId, auditIndex, { status: 'running' })
+    const quality = auditModuleComposition(composition)
+    if (auditIndex >= 0) updateStep(jobId, auditIndex, {
+      status: 'done',
+      detail: quality.score + '/100 composition score · ' + quality.findings.length + ' findings · ' + quality.findings.filter((finding) => finding.severity === 'critical').length + ' critical · final rendered-page checks still required',
+    })
+
+    const improvementIndex = job.steps.findIndex((step) => step.skill === 'improvement-plan')
+    if (improvementIndex >= 0) updateStep(jobId, improvementIndex, {
+      status: 'done',
+      detail: quality.recommendations.length + ' prioritized recommendations generated',
+    })
+
     finishJob(jobId, {
       composition,
       siteName: typeof plan.siteName === 'string' && plan.siteName.trim() ? plan.siteName.trim().slice(0, 80) : 'AI-built page',
+      discovery,
+      quality,
+      improvementPlan: quality.recommendations,
     })
   } catch (error) {
     console.error('[copilot build job]', error)
@@ -352,7 +390,6 @@ async function rewriteProps(instance: ModuleInstance): Promise<Record<string, un
   const variant = getCatalogVariant(instance.moduleId, instance.variantId)
   if (!definition || !variant) throw new Error('Unknown module.')
 
-  const zai = await getZAI()
   const systemPrompt = `You improve the copy of one website module. You receive the module name, its design path, and its current props as JSON.
 
 Return STRICT JSON only — no markdown, no commentary — shaped exactly: { "props": { … } }
@@ -363,14 +400,22 @@ Rules:
 - Rewrite every string with sharper, more specific, more persuasive copy in the same language as the input. Keep prices, URLs, phone numbers and factual claims intact.
 - Image alt texts stay honest descriptions of the image.`
 
-  const completion = await zai.chat.completions.create({
-    messages: [
-      { role: 'assistant', content: systemPrompt },
-      { role: 'user', content: JSON.stringify({ moduleName: definition.name, designPath: variant.label, props: instance.props }) },
-    ],
-    thinking: { type: 'disabled' },
-  })
-  const text = completion.choices[0]?.message?.content ?? ''
+  const rewriteInput = JSON.stringify({ moduleName: definition.name, designPath: variant.label, props: instance.props })
+  const completion = await completeTextLocalFirst(
+    [{ role: "assistant", content: systemPrompt }, { role: "user", content: rewriteInput }],
+    async () => {
+      const zai = await getZAI()
+      const remote = await zai.chat.completions.create({
+        messages: [
+          { role: "assistant", content: systemPrompt },
+          { role: "user", content: rewriteInput },
+        ],
+        thinking: { type: "disabled" },
+      })
+      return remote.choices[0]?.message?.content ?? ""
+    },
+  )
+  const text = completion.content
   const parsed = extractJson(text) as { props?: Record<string, unknown> }
   if (!parsed?.props || typeof parsed.props !== 'object') {
     throw new Error('The rewrite response was not valid.')
@@ -411,7 +456,9 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: 'The URL must start with http:// or https://' }, { status: 400 })
     }
 
-    const steps: PipelineStep[] = []
+    const steps: PipelineStep[] = [
+      { skill: 'universal-discovery', label: 'Scanning all Connect capabilities', status: 'pending' },
+    ]
     if (body.url) {
       steps.push({ skill: 'page-reader', label: 'Reading your existing site', status: 'pending' })
     }
@@ -424,6 +471,8 @@ export async function POST(request: Request) {
       label: body.customImagery ? 'Generating custom imagery' : 'Sourcing real photos',
       status: 'pending',
     })
+    steps.push({ skill: 'quality-audit', label: 'Auditing composition quality and safety', status: 'pending' })
+    steps.push({ skill: 'improvement-plan', label: 'Preparing prioritized improvements', status: 'pending' })
 
     const jobId = createPipelineJob(steps)
     void runBuildJob(jobId, { ...body, brief })
@@ -450,12 +499,21 @@ export async function GET(request: Request) {
       { status: 404 },
     )
   }
-  const result = job.result as { composition?: ModuleInstance[]; siteName?: string } | undefined
+  const result = job.result as {
+    composition?: ModuleInstance[];
+    siteName?: string;
+    discovery?: unknown;
+    quality?: unknown;
+    improvementPlan?: unknown;
+  } | undefined
   return NextResponse.json({
     status: job.status,
     steps: job.steps,
     composition: job.status === 'done' ? result?.composition ?? null : null,
     siteName: job.status === 'done' ? result?.siteName ?? null : null,
+    discovery: job.status === 'done' ? result?.discovery ?? null : null,
+    quality: job.status === 'done' ? result?.quality ?? null : null,
+    improvementPlan: job.status === 'done' ? result?.improvementPlan ?? null : null,
     error: job.error ?? null,
   })
 }
