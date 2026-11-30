@@ -181,8 +181,8 @@ function extractImports(sourceFile: ts.SourceFile): string[] {
   const found = new Set<string>();
   const visit = (node: ts.Node) => {
     if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) {
-      const module = node.moduleSpecifier;
-      if (module && ts.isStringLiteral(module)) found.add(module.text);
+      const moduleSpecifier = node.moduleSpecifier;
+      if (moduleSpecifier && ts.isStringLiteral(moduleSpecifier)) found.add(moduleSpecifier.text);
     } else if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.Identifier
       && (node.expression as ts.Identifier).text === "require" && node.arguments[0] && ts.isStringLiteral(node.arguments[0])) {
       found.add((node.arguments[0] as ts.StringLiteral).text);
