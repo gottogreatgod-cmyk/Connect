@@ -26,6 +26,8 @@ jobs:
           bun-version: latest
       - name: Install locked dependencies
         run: bun install --frozen-lockfile
+      - name: Generate the existing Prisma client
+        run: bunx prisma generate
       - name: Lint the changed engine integration
         run: >-
           bunx eslint
