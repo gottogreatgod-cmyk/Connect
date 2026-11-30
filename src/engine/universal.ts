@@ -210,11 +210,12 @@ export function discoverCapabilities(query: string, options: DiscoveryOptions = 
     if (candidate.kind === "template" && taskType.startsWith("website")) score += 1;
     if (candidate.kind === "website-module" && taskType.startsWith("website")) score += 1;
     if (mustInclude.has(candidate.id)) score = Math.max(score, 20);
-    const reason = mustInclude.has(candidate.id)
+    const matchReason = mustInclude.has(candidate.id)
       ? "Included as a required cross-layer capability for this task type."
       : matches > 0
         ? matches + " request/context terms matched its name, description or tags."
         : "Scanned; no strong lexical match.";
+    const reason = [matchReason, candidate.reason].filter(Boolean).join(" ");
     return { ...candidate, score, reason };
   }).sort((a, b) => b.score - a.score || a.name.localeCompare(b.name));
 
