@@ -10,7 +10,7 @@ import {
 } from '@/lib/jobs'
 import { getCatalogModule, getCatalogVariant, MODULE_CATALOG } from '@/data/module-catalog'
 import type { ModuleInstance, VariantId } from '@/modules/types'
-import { discoverCapabilities, renderDiscoveryContext, auditModuleComposition } from '@/engine/universal'
+import { discoverCapabilitiesAsync, renderDiscoveryContext, auditModuleComposition } from '@/engine/universal'
 import { completeTextLocalFirst } from '@/engine/universal/provider'
 
 export const dynamic = 'force-dynamic'
@@ -126,7 +126,7 @@ async function runBuildJob(jobId: string, body: BuildBody) {
 
   try {
     const discoveryIndex = job.steps.findIndex((step) => step.skill === 'universal-discovery')
-    const discovery = discoverCapabilities(brief, {
+    const discovery = await discoverCapabilitiesAsync(brief, {
       taskHint: 'website-build',
       context: { referenceUrl: body.url ?? '', customImagery: String(Boolean(body.customImagery)) },
     })
@@ -134,7 +134,7 @@ async function runBuildJob(jobId: string, body: BuildBody) {
       updateStep(jobId, discoveryIndex, { status: 'running' })
       updateStep(jobId, discoveryIndex, {
         status: 'done',
-        detail: discovery.candidatesScanned + ' capabilities scanned · ' + discovery.selectedCount + ' relevant candidates selected',
+        detail: discovery.candidatesScanned + ' capabilities scored · ' + discovery.selectedCount + ' selected · ' + (discovery.ingestion?.localDocuments ?? 0) + ' local + ' + (discovery.ingestion?.remoteDocuments ?? 0) + ' imported skills indexed',
       })
     }
     /* ---- Step: page reader (existing site) ---- */

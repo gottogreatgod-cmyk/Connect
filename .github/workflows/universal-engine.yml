@@ -6,6 +6,9 @@ on:
   push:
     branches:
       - feat/universal-engine-cross-layer-2026-11
+  schedule:
+    - cron: "17 */6 * * *"
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -27,6 +30,7 @@ jobs:
         run: >-
           bunx eslint
           src/engine/universal.ts
+          src/engine/universal/skill-crawler.ts
           src/engine/universal/provider.ts
           src/engine/agent-loop.ts
           src/app/api/universal/route.ts
@@ -37,3 +41,23 @@ jobs:
           tests/universal-engine.test.ts
       - name: Test discovery and composition quality gates
         run: bun run test:universal
+
+  refresh-approved-skill-sources:
+    name: Refresh approved skill sources
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Trigger the deployed Connect crawler when configured
+        env:
+          REFRESH_URL: ${{ secrets.CONNECT_UNIVERSAL_REFRESH_URL }}
+          REFRESH_TOKEN: ${{ secrets.CONNECT_UNIVERSAL_REFRESH_TOKEN }}
+        run: |
+          if [ -z "$REFRESH_URL" ] || [ -z "$REFRESH_TOKEN" ]; then
+            echo "Crawler refresh URL/token are not configured; Connect will refresh on-demand using its cache policy."
+            exit 0
+          fi
+          curl --fail-with-body --silent --show-error \
+            -X POST "$REFRESH_URL" \
+            -H "Authorization: Bearer $REFRESH_TOKEN" \
+            -H "Content-Type: application/json" \
+            --data '{"refresh":true}'

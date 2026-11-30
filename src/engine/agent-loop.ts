@@ -38,7 +38,7 @@ import { TEMPLATES, findTemplate, industryOf } from "./registry";
 import { PERSONALITIES } from "./motion-craft";
 import { askConcierge } from "./concierge";
 import { VOICES, VOICE_VALUES } from "./voices";
-import { discoverCapabilities, renderDiscoveryContext, type CapabilityDiscovery } from "./universal";
+import { discoverCapabilitiesAsync, renderDiscoveryContext, type CapabilityDiscovery } from "./universal";
 import { completeTextLocalFirst } from "./universal/provider";
 
 /* ── the contracts ─────────────────────────────────────────────────── */
@@ -446,7 +446,7 @@ export async function runEngine(input: EngineInput): Promise<EngineResult> {
   /* Every request scans the complete local capability catalogue. Discovery
      is read-only; the planner selects a bounded subset for this task. */
   t0 = Date.now();
-  const discovery = discoverCapabilities(userTurn, {
+  const discovery = await discoverCapabilitiesAsync(userTurn, {
     taskHint: input.hint === "site" ? "website-build" : undefined,
     context: {
       template: input.context.template ?? undefined,
@@ -458,7 +458,7 @@ export async function runEngine(input: EngineInput): Promise<EngineResult> {
   mark(
     "discovery",
     "Universal discovery — full catalogue scanned",
-    discovery.candidatesScanned + " capabilities scanned · " + discovery.selectedCount + " selected · " + discovery.taskType,
+    discovery.candidatesScanned + " capabilities scored · " + discovery.selectedCount + " selected · " + discovery.taskType + (discovery.ingestion ? " · " + discovery.ingestion.localDocuments + " local + " + discovery.ingestion.remoteDocuments + " imported skill documents · " + discovery.ingestion.scannedRepositories + "/" + discovery.ingestion.sourceRepositories + " repositories checked" : ""),
     t0,
   );
 

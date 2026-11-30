@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import ZAI from "z-ai-web-dev-sdk";
-import { discoverCapabilities, renderDiscoveryContext } from "@/engine/universal";
+import { discoverCapabilitiesAsync, renderDiscoveryContext } from "@/engine/universal";
 import { completeTextLocalFirst } from "@/engine/universal/provider";
 
 /**
@@ -12,7 +12,7 @@ import { completeTextLocalFirst } from "@/engine/universal/provider";
  */
 
 export const runtime = "nodejs";
-export const maxDuration = 60;
+export const maxDuration = 120;
 
 interface ChatMessage {
   role: "user" | "assistant";
@@ -38,7 +38,7 @@ export async function POST(req: Request) {
 
     const lastUser = [...history].reverse().find((message) => message.role === "user");
     const query = lastUser?.content ?? "";
-    const discovery = discoverCapabilities(query);
+    const discovery = await discoverCapabilitiesAsync(query);
     const discoveryContext = renderDiscoveryContext(discovery);
     const seed =
       typeof system === "string" && system.trim().length > 0
@@ -59,7 +59,7 @@ export async function POST(req: Request) {
 
     const reply = completion.content.trim();
     if (!reply) throw new Error("empty completion");
-    return NextResponse.json({ reply, discovery: { taskType: discovery.taskType, catalogueCount: discovery.catalogueCount, selectedCount: discovery.selectedCount } });
+    return NextResponse.json({ reply, discovery: { taskType: discovery.taskType, catalogueCount: discovery.catalogueCount, selectedCount: discovery.selectedCount, ingestion: discovery.ingestion, scoreWeights: discovery.scoreWeights } });
   } catch (error) {
     console.error("[ai/chat] error:", error);
     return NextResponse.json(

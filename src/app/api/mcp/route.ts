@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { ALL_SKILLS } from "@/engine/motion-skills";
 import { ALL_SOURCE_REPOS } from "@/engine/sources";
-import { discoverCapabilities, type UniversalTaskHint } from "@/engine/universal";
+import { discoverCapabilitiesAsync, listCapabilitiesAsync, type CapabilityCandidate, type UniversalTaskHint } from "@/engine/universal";
 import { POST as chatPost } from "@/app/api/ai/chat/route";
 import { POST as agentPost } from "@/app/api/ai/agent/route";
 import { POST as imagePost, GET as imageGet } from "@/app/api/ai/image/route";
@@ -42,7 +42,7 @@ import ZAI from "z-ai-web-dev-sdk";
  */
 
 export const runtime = "nodejs";
-export const maxDuration = 60;
+export const maxDuration = 120;
 export const dynamic = "force-dynamic";
 
 const PROTOCOL_VERSION = "2025-06-18";
@@ -109,13 +109,28 @@ interface McpTool {
 
 const TOOLS: McpTool[] = [
   {
+    name: "universal_catalogue",
+    description: "Browse the complete paginated Connect capability index, including crawled skill documents, built-in skills, templates, modules, playbook entries, framework profiles and source repositories. Filter by text, type, task intent or integration mode. Imported documents are never executable by themselves.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        query: { type: "string", description: "Optional text query." },
+        kind: { type: "string", enum: ["engine", "skill", "skill-document", "template", "website-module", "playbook-module", "framework-target", "source-repository"] },
+        taskIntent: { type: "string", enum: ["website-build", "website-audit", "repository-analysis", "research", "content-production", "media-production", "automation", "data-processing", "integration"] },
+        integration: { type: "string", enum: ["execute", "inject-guidance", "adapter-candidate", "manual-review"] },
+        limit: { type: "number", description: "Page size, 1–200." },
+        offset: { type: "number", description: "Zero-based result offset." },
+      },
+    },
+  },
+  {
     name: "universal_discover",
-    description: "Read-only catalogue-wide Connect discovery. Scans registered skills, website templates, website modules and universal workflow domains, then returns ranked candidates for a task. Discovery does not execute tools.",
+    description: "Read-only weighted discovery. Scans the current Connect catalogues and crawled Source Ledger skill documents, then returns ranked candidates with score breakdowns and integration recommendations. Imported skill text is guidance only and is never executed.",
     inputSchema: {
       type: "object",
       properties: {
         query: { type: "string", description: "The user's request or task to investigate." },
-        taskHint: { type: "string", enum: ["website-build", "website-audit", "repository", "general"], description: "Optional task family hint." },
+        taskHint: { type: "string", enum: ["website-build", "website-audit", "repository", "coding", "research", "content", "media", "automation", "integration", "data", "general"], description: "Optional task family hint." },
       },
       required: ["query"],
     },
@@ -618,14 +633,27 @@ function toolText(payload: unknown, isError = false) {
 async function callTool(base: string, name: string, args: Record<string, unknown>): Promise<{ content: { type: string; text: string }[]; isError?: boolean }> {
   try {
     switch (name) {
+      case "universal_catalogue": {
+        const allowedKinds = ["engine", "skill", "skill-document", "template", "website-module", "playbook-module", "framework-target", "source-repository"];
+        const allowedIntegrations = ["execute", "inject-guidance", "adapter-candidate", "manual-review"];
+        const page = await listCapabilitiesAsync({
+          query: typeof args.query === "string" ? args.query.slice(0, 4000) : undefined,
+          kind: allowedKinds.includes(String(args.kind)) ? String(args.kind) as CapabilityCandidate["kind"] : undefined,
+          taskIntent: typeof args.taskIntent === "string" ? args.taskIntent : undefined,
+          integration: allowedIntegrations.includes(String(args.integration)) ? String(args.integration) as CapabilityCandidate["integrationMode"] : undefined,
+          limit: typeof args.limit === "number" ? args.limit : 50,
+          offset: typeof args.offset === "number" ? args.offset : 0,
+        });
+        return toolText(page);
+      }
       case "universal_discover": {
         const query = typeof args.query === "string" ? args.query.trim().slice(0, 4000) : "";
         if (!query) return toolText({ error: "query is required" }, true);
-        const allowed = ["website-build", "website-audit", "repository", "general"];
+        const allowed = ["website-build", "website-audit", "repository", "coding", "research", "content", "media", "automation", "integration", "data", "general"];
         const taskHint = allowed.includes(String(args.taskHint))
           ? (String(args.taskHint) as UniversalTaskHint)
           : undefined;
-        return toolText(discoverCapabilities(query, { taskHint }));
+        return toolText(await discoverCapabilitiesAsync(query, { taskHint }));
       }
       case "census":
         return toolText(await toolCensus(base, args));
