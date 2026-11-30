@@ -52,7 +52,7 @@ describe("Website composition quality gates", () => {
     expect(report.findings.some((finding) => finding.id === "unknown-module")).toBe(true);
   });
 
-  test("flags script-like content and returns an approval-gated remediation", () => {
+  test("flags script-like content and marks remediation as requiring approval", () => {
     const report = auditModuleComposition([
       { moduleId: "site-header", variantId: "a", props: { href: "javascript:alert(1)" } },
     ]);
