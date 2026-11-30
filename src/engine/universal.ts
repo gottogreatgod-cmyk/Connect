@@ -275,6 +275,15 @@ export function inferTaskIntents(value: string): string[] {
   return rules.filter(([, pattern]) => pattern.test(text)).map(([intent]) => intent);
 }
 
+function normalizedOverlap(queryTokens: Set<string>, candidateTokens: Set<string>): number {
+  if (queryTokens.size === 0) return 0;
+  let matches = 0;
+  for (const token of queryTokens) {
+    if (candidateTokens.has(token)) matches += 1;
+  }
+  return Math.min(1, matches / Math.max(1, Math.min(queryTokens.size, 8)));
+}
+
 function taskIntentForType(taskType: UniversalTaskHint): string[] {
   const map: Record<UniversalTaskHint, string[]> = {
     "website-build": ["website-build"],
