@@ -110,8 +110,8 @@ Inspect a site using the approved URL scope. Gather page titles and metadata.
   });
 
   test("marks framework targets as advisory until an executable adapter exists", () => {
-    const result = discoverCapabilities("Migrate an application to Django with Python and FastAPI", {
-      taskHint: "repository",
+    const result = discoverCapabilities("FastAPI", {
+      taskHint: "general",
       limit: 40,
     });
     const target = result.selected.find((candidate) => candidate.id === "framework:python-fastapi");
