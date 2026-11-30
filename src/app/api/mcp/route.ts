@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { ALL_SKILLS } from "@/engine/motion-skills";
 import { ALL_SOURCE_REPOS } from "@/engine/sources";
+import { discoverCapabilities, type UniversalTaskHint } from "@/engine/universal";
 import { POST as chatPost } from "@/app/api/ai/chat/route";
 import { POST as agentPost } from "@/app/api/ai/agent/route";
 import { POST as imagePost, GET as imageGet } from "@/app/api/ai/image/route";
@@ -107,6 +108,18 @@ interface McpTool {
 }
 
 const TOOLS: McpTool[] = [
+  {
+    name: "universal_discover",
+    description: "Read-only catalogue-wide Connect discovery. Scans registered skills, website templates, website modules and universal workflow domains, then returns ranked candidates for a task. Discovery does not execute tools.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        query: { type: "string", description: "The user's request or task to investigate." },
+        taskHint: { type: "string", enum: ["website-build", "website-audit", "repository", "general"], description: "Optional task family hint." },
+      },
+      required: ["query"],
+    },
+  },
   {
     name: "census",
     description:
@@ -605,6 +618,15 @@ function toolText(payload: unknown, isError = false) {
 async function callTool(base: string, name: string, args: Record<string, unknown>): Promise<{ content: { type: string; text: string }[]; isError?: boolean }> {
   try {
     switch (name) {
+      case "universal_discover": {
+        const query = typeof args.query === "string" ? args.query.trim().slice(0, 4000) : "";
+        if (!query) return toolText({ error: "query is required" }, true);
+        const allowed = ["website-build", "website-audit", "repository", "general"];
+        const taskHint = allowed.includes(String(args.taskHint))
+          ? (String(args.taskHint) as UniversalTaskHint)
+          : undefined;
+        return toolText(discoverCapabilities(query, { taskHint }));
+      }
       case "census":
         return toolText(await toolCensus(base, args));
       case "skills_manifest":
