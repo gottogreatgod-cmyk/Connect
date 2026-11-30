@@ -33,6 +33,12 @@ jobs:
           bunx eslint
           src/engine/universal.ts
           src/engine/universal/skill-crawler.ts
+          src/engine/universal/source-extractor.ts
+          src/engine/universal/adapter-registry.ts
+          src/engine/universal/compatibility.ts
+          src/engine/universal/telemetry.ts
+          src/engine/universal/connect-adapters.ts
+          src/engine/universal/orchestrator.ts
           src/engine/universal/provider.ts
           src/engine/agent-loop.ts
           src/app/api/universal/route.ts

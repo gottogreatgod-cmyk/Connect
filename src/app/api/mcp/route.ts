@@ -115,7 +115,7 @@ const TOOLS: McpTool[] = [
       type: "object",
       properties: {
         query: { type: "string", description: "Optional text query." },
-        kind: { type: "string", enum: ["engine", "skill", "skill-document", "template", "website-module", "playbook-module", "framework-target", "source-repository"] },
+        kind: { type: "string", enum: ["engine", "skill", "skill-document", "template", "website-module", "playbook-module", "framework-target", "source-repository", "source-function", "source-class", "trusted-adapter"] },
         taskIntent: { type: "string", enum: ["website-build", "website-audit", "repository-analysis", "research", "content-production", "media-production", "automation", "data-processing", "integration"] },
         integration: { type: "string", enum: ["execute", "inject-guidance", "adapter-candidate", "manual-review"] },
         limit: { type: "number", description: "Page size, 1–200." },

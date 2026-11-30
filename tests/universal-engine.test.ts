@@ -5,6 +5,9 @@ import {
   CAPABILITY_SCORE_WEIGHTS,
 } from "../src/engine/universal";
 import { parseSkillMarkdown } from "../src/engine/universal/skill-crawler";
+import { extractSourceCodeSymbols } from "../src/engine/universal/source-extractor";
+import { mapRepositorySymbolsToCapabilities } from "../src/engine/universal/compatibility";
+import { validateCapabilityValue, registerTrustedAdapter } from "../src/engine/universal/adapter-registry";
 
 describe("Connect Universal Engine discovery", () => {
   test("scans the full catalogue for every task", () => {
@@ -146,4 +149,126 @@ describe("Website composition quality gates", () => {
     expect(report.limitations.some((limitation) => limitation.includes("final rendered HTML"))).toBe(true);
     expect(report.checks.find((check) => check.id === "seo-metadata")?.status).toBe("not_run");
   });
+});
+
+
+describe("Repository extraction, compatibility and adapter contracts", () => {
+  const source = {
+    sourceId: "test-source",
+    sourceType: "github" as const,
+    repository: "example/toolkit",
+    sourcePath: "src/normalizer.ts",
+    branch: "main",
+    revision: "deadbeef",
+    license: "MIT",
+    checksum: "a".repeat(64),
+    importedAt: "2026-11-30T00:00:00.000Z",
+  };
+
+  test("extracts TypeScript functions, classes, parameters and declared return types without execution", () => {
+    const code = "/** Normalize a project name. */\n" +
+      "export function normalizeProjectName(name: string, strict: boolean = true): string {\n" +
+      "  return strict ? name.trim().toLowerCase() : name;\n}\n" +
+      "export class RepositoryScanner {\n" +
+      "  scan(root: string): Promise<string[]> { return Promise.resolve([root]); }\n" +
+      "}\n";
+    const symbols = extractSourceCodeSymbols(code, "src/normalizer.ts", source);
+    const fn = symbols.find((symbol) => symbol.name === "normalizeProjectName");
+    const cls = symbols.find((symbol) => symbol.name === "RepositoryScanner");
+    const method = symbols.find((symbol) => symbol.name === "scan");
+
+    expect(fn?.symbolType).toBe("function");
+    expect(fn?.exported).toBe(true);
+    expect(fn?.inputs.map((input) => input.name)).toEqual(["name", "strict"]);
+    expect(fn?.inputs[0]?.type).toBe("string");
+    expect(fn?.outputType).toBe("string");
+    expect(fn?.description).toContain("Normalize a project name");
+    expect(cls?.symbolType).toBe("class");
+    expect(method?.symbolType).toBe("method");
+    expect(method?.outputType).toBe("Promise<string[]>");
+    expect(fn?.executionStatus).toBe("not-executable");
+  });
+
+  test("extracts Python function signatures and class declarations statically", () => {
+    const code = "class VectorStore:\n" +
+      "    def clear(self) -> None:\n" +
+      "        pass\n\n" +
+      "def search_vectors(query: str, limit: int = 10) -> list[str]:\n" +
+      "    return []\n";
+    const symbols = extractSourceCodeSymbols(code, "src/search.py", source);
+    const fn = symbols.find((symbol) => symbol.name === "search_vectors");
+    expect(symbols.some((symbol) => symbol.name === "VectorStore" && symbol.symbolType === "class")).toBe(true);
+    expect(fn?.language).toBe("python");
+    expect(fn?.inputs.map((input) => input.name)).toEqual(["query", "limit"]);
+    expect(fn?.outputType).toBe("list[str]");
+    expect(fn?.executionStatus).toBe("not-executable");
+    expect(symbols.some((symbol) => symbol.name === "clear" && symbol.symbolType === "method")).toBe(true);
+  });
+
+  test("reuses a matching existing Connect capability before proposing a new adapter", () => {
+    const codeSymbol = extractSourceCodeSymbols(
+      "export function search(query: string): string { return query; }",
+      "src/search.ts",
+      source,
+    )[0];
+    const matches = mapRepositorySymbolsToCapabilities([codeSymbol], [{
+      id: "skill:ai.search",
+      name: "search",
+      description: "Search the web and return relevant sources.",
+      integrationMode: "execute",
+      availability: "available",
+    }]);
+    expect(matches[0]?.decision).toBe("reuse-existing-capability");
+    expect(matches[0]?.matchedCapabilityId).toBe("skill:ai.search");
+    expect(matches[0]?.executable).toBe(false);
+  });
+
+  test("validates a typed adapter input contract and rejects missing required inputs", () => {
+    const schema = {
+      type: "object" as const,
+      properties: { query: { type: "string" as const, minLength: 1 } },
+      required: ["query"],
+      additionalProperties: false,
+    };
+    expect(validateCapabilityValue({ query: "find a matching tool" }, schema)).toHaveLength(0);
+    expect(validateCapabilityValue({}, schema).some((issue) => issue.path === "$.query")).toBe(true);
+    expect(validateCapabilityValue({ query: "ok", unexpected: true }, schema).some((issue) => issue.path === "$.unexpected")).toBe(true);
+  });
+
+  test("holds remote symbols with unknown licences for manual review", () => {
+    const symbol = extractSourceCodeSymbols(
+      "export function normalize(input: string): string { return input; }",
+      "src/normalize.ts",
+      { ...source, license: "NOASSERTION" },
+    )[0];
+    const [match] = mapRepositorySymbolsToCapabilities([symbol], []);
+    expect(match?.decision).toBe("manual-review");
+    expect(match?.executable).toBe(false);
+  });
+
+  test("refuses a costed adapter contract without explicit approval", () => {
+    expect(() => registerTrustedAdapter({
+      trust: "reviewed",
+      contract: {
+        id: "test.costed-adapter",
+        name: "Costed test adapter",
+        version: "1.0.0",
+        description: "Test-only contract used to assert the approval invariant.",
+        inputSchema: { type: "object" },
+        outputSchema: { type: "object" },
+        taskIntents: ["research"],
+        capabilityIds: [],
+        aliases: [],
+        dependencies: [],
+        permissions: ["network:search"],
+        risk: "external-cost",
+        requiresApproval: false,
+        idempotent: true,
+        retryable: false,
+        timeoutMs: 1000,
+      },
+      handler: () => ({ ok: true }),
+    })).toThrow("Every non-read-only adapter must require explicit approval.");
+  });
+
 });
