@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import SurvibeGateway from "@/lib/survibe-sdk";
-import { SurvibeGatewayError } from "@/lib/survibe-gateway";
+import { getSurvibeAuthorization, SurvibeGatewayError } from "@/lib/survibe-gateway";
 
 /**
  * POST /api/ai/tts — the Text-to-Speech skill, synchronous.
@@ -63,7 +63,7 @@ export async function POST(req: Request) {
         : 1.0;
 
     const chunks = splitText(clean);
-    const zai = await SurvibeGateway.create(req.headers.get("authorization"));
+    const zai = await SurvibeGateway.create(getSurvibeAuthorization(req));
 
     const parts: string[] = [];
     for (const chunk of chunks) {
