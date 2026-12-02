@@ -1,9 +1,10 @@
 import { NextResponse } from 'next/server'
 import { getZAI } from '@/lib/sdk'
-import { scopeKeyForAuthorization } from '@/lib/survibe-gateway'
+import { scopeKeyForAuthorization, SurvibeGatewayError } from '@/lib/survibe-gateway'
 import {
   createPipelineJob,
   failJob,
+  requirePipelineApproval,
   finishJob,
   getPipelineJob,
   getPipelineJobForScope,
@@ -343,6 +344,10 @@ Respond with STRICT JSON only — no markdown fences, no commentary. Shape:
     job?.steps.forEach((step, index) => {
       if (step.status === 'running') updateStep(jobId, index, { status: 'error' })
     })
+    if (error instanceof SurvibeGatewayError && error.approvalRequired) {
+      requirePipelineApproval(jobId, error.approvalId, error.message)
+      return
+    }
     failJob(jobId, error instanceof Error ? error.message : 'The build failed.')
   }
 }
@@ -436,8 +441,8 @@ export async function POST(request: Request) {
   } catch (error) {
     console.error('[api/copilot POST]', error)
     return NextResponse.json(
-      { error: error instanceof Error ? error.message : 'Could not start the build.' },
-      { status: 500 },
+      { error: error instanceof Error ? error.message : 'Could not start the build.', ...(error instanceof SurvibeGatewayError && error.approvalId ? { approvalRequired: true, approvalId: error.approvalId } : {}) },
+      { status: error instanceof SurvibeGatewayError ? error.status : 503 },
     )
   }
 }
@@ -464,5 +469,7 @@ export async function GET(request: Request) {
     composition: job.status === 'done' ? result?.composition ?? null : null,
     siteName: job.status === 'done' ? result?.siteName ?? null : null,
     error: job.error ?? null,
+    approvalRequired: job.status === 'approval_required',
+    approvalId: job.status === 'approval_required' ? job.approvalId : undefined,
   })
 }
