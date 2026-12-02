@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server'
 import { getZAI } from '@/lib/sdk'
-import { scopeKeyForAuthorization, SurvibeGatewayError } from '@/lib/survibe-gateway'
+import { getSurvibeAuthorization, scopeKeyForAuthorization, SurvibeGatewayError } from '@/lib/survibe-gateway'
 import {
   createPipelineJob,
   failJob,
@@ -402,8 +402,8 @@ Rules:
 
 export async function POST(request: Request) {
   try {
-    const scopeKey = scopeKeyForAuthorization(request.headers.get('authorization'));
-    const authorization = request.headers.get('authorization');
+    const scopeKey = scopeKeyForAuthorization(getSurvibeAuthorization(request));
+    const authorization = getSurvibeAuthorization(request);
     const body = (await request.json()) as BuildBody & {
       mode?: 'build' | 'rewrite'
       instance?: ModuleInstance
@@ -455,7 +455,7 @@ export async function POST(request: Request) {
 
 export async function GET(request: Request) {
   let scopeKey: string
-  try { scopeKey = scopeKeyForAuthorization(request.headers.get('authorization')) }
+  try { scopeKey = scopeKeyForAuthorization(getSurvibeAuthorization(request)) }
   catch (error) { return NextResponse.json({ error: error instanceof Error ? error.message : 'Unauthorized.' }, { status: 401 }) }
   const jobId = new URL(request.url).searchParams.get('jobId')
   if (!jobId) {
