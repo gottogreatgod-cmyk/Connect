@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import SurvibeGateway from "@/lib/survibe-sdk";
 import { SurvibeGatewayError, scopeKeyForAuthorization } from "@/lib/survibe-gateway";
-import { createJob, failJob, finishJob, getJob, jobView, setStage } from "@/lib/ai-jobs";
+import { createJob, failJob, finishJob, getJob, jobView, requireJobApproval, setStage } from "@/lib/ai-jobs";
 
 /**
  * The Video Generation skill — asynchronous JOB pattern with a NESTED
@@ -87,6 +87,10 @@ export async function POST(req: Request) {
         }
       } catch (err) {
         console.error("[ai/video] job error:", err);
+        if (err instanceof SurvibeGatewayError && err.approvalRequired) {
+          requireJobApproval(job.id, err.approvalId, err.message);
+          return;
+        }
         failJob(job.id, err instanceof Error ? err.message : "Video generation failed.");
       }
     })();
