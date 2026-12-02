@@ -64,8 +64,8 @@ export async function POST(req: Request) {
     if (!text) {
       return NextResponse.json(
         { error: "The page returned no readable content (it may be scripted or paywalled)." },
-        { status: error instanceof SurvibeGatewayError ? error.status : 503 },
-    );
+        { status: 422 },
+      );
     }
 
     if (mode === "audit") {
