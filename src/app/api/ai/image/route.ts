@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import SurvibeGateway from "@/lib/survibe-sdk";
 import { SurvibeGatewayError, scopeKeyForAuthorization } from "@/lib/survibe-gateway";
-import { createJob, failJob, finishJob, getJob, jobView } from "@/lib/ai-jobs";
+import { createJob, failJob, finishJob, getJob, jobView, requireJobApproval } from "@/lib/ai-jobs";
 
 /**
  * The Image Generation skill — asynchronous JOB pattern.
