@@ -164,12 +164,20 @@ export async function createSurvibeClient(authorization: string | null | undefin
             speed: typeof input.speed === "number" ? input.speed : 1,
           });
           const parts = Array.isArray(output.parts) ? output.parts : [];
-          const parsed = dataUrlParts(text(parts[0]));
-          if (!parsed) throw new Error("Survibe TTS returned no supported audio data URL.");
-          const binary = atob(parsed.base64);
-          const bytes = new Uint8Array(binary.length);
-          for (let index = 0; index < binary.length; index++) bytes[index] = binary.charCodeAt(index);
-          return { arrayBuffer: async () => bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) };
+          const decoded = parts.map((part) => dataUrlParts(text(part)));
+          if (!decoded.length || decoded.some((part) => !part)) {
+            throw new Error("Survibe TTS returned no supported audio data URLs.");
+          }
+          const validParts = decoded as Array<{ mime: string; base64: string }>;
+          const mime = validParts[0].mime;
+          if (validParts.some((part) => part.mime !== mime)) {
+            throw new Error("Survibe TTS returned mixed audio formats that cannot be safely concatenated.");
+          }
+          const joined = Buffer.concat(validParts.map((part) => Buffer.from(part.base64, "base64")));
+          if (!joined.length) throw new Error("Survibe TTS returned an empty audio track.");
+          return {
+            arrayBuffer: async () => joined.buffer.slice(joined.byteOffset, joined.byteOffset + joined.byteLength),
+          };
         },
       },
       asr: {
