@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server'
-import { getZAI } from '@/lib/sdk'
+import { getZAI } from "@/lib/sdk"
+import { SurvibeGatewayError } from "@/lib/survibe-gateway"
 
 export const dynamic = 'force-dynamic'
 
@@ -16,7 +17,7 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: 'The recording is too large (max ~10MB).' }, { status: 413 })
     }
 
-    const zai = await getZAI()
+    const zai = await getZAI(request.headers.get("authorization"))
     const response = await zai.audio.asr.create({ file_base64: audioBase64 })
     const text = response?.text
 
@@ -32,7 +33,7 @@ export async function POST(request: Request) {
     console.error('[api/asr]', error)
     return NextResponse.json(
       { error: error instanceof Error ? error.message : 'Transcription failed.' },
-      { status: 500 },
+      { status: error instanceof SurvibeGatewayError ? error.status : 503 },
     )
   }
 }
