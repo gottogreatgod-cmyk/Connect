@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import SurvibeGateway from "@/lib/survibe-sdk";
-import { SurvibeGatewayError } from "@/lib/survibe-gateway";
+import { getSurvibeAuthorization, SurvibeGatewayError } from "@/lib/survibe-gateway";
 
 /**
  * POST /api/ai/chat — the LLM skill, synchronous.
@@ -35,7 +35,7 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: "No message provided." }, { status: 400 });
     }
 
-    const zai = await SurvibeGateway.create(req.headers.get("authorization"));
+    const zai = await SurvibeGateway.create(getSurvibeAuthorization(req));
     const seed =
       typeof system === "string" && system.trim().length > 0
         ? [{ role: "assistant" as const, content: system.slice(0, 4000) }]
