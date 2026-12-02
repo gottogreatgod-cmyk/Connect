@@ -34,8 +34,8 @@ export async function POST(req: Request) {
     if (!text) {
       return NextResponse.json(
         { error: "No speech detected — try a clearer or slightly longer recording." },
-        { status: error instanceof SurvibeGatewayError ? error.status : 503 },
-    );
+        { status: 422 },
+      );
     }
 
     return NextResponse.json({ text });
