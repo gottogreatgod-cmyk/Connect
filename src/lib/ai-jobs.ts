@@ -11,7 +11,7 @@
  * broker needed, and hot reloads simply start a fresh registry.
  */
 
-export type JobStatus = "pending" | "done" | "error"
+export type JobStatus = "pending" | "done" | "error" | "approval_required"
 
 export interface AiJob<T = unknown> {
   id: string
@@ -23,6 +23,7 @@ export interface AiJob<T = unknown> {
   stage?: string
   result?: T
   error?: string
+  approvalId?: string
   createdAt: number
   doneAt?: number
 }
@@ -77,6 +78,15 @@ export function finishJob<T>(id: string, result: T) {
   job.doneAt = Date.now()
 }
 
+export function requireJobApproval(id: string, approvalId: string | undefined, error: string) {
+  const job = jobs.get(id)
+  if (!job) return
+  job.status = "approval_required"
+  job.error = error
+  if (approvalId) job.approvalId = approvalId
+  job.doneAt = Date.now()
+}
+
 export function failJob(id: string, error: string) {
   const job = jobs.get(id)
   if (!job) return
@@ -93,7 +103,9 @@ export function jobView(job: AiJob) {
     status: job.status,
     stage: job.stage,
     result: job.status === "done" ? job.result : undefined,
-    error: job.status === "error" ? job.error : undefined,
+    error: job.status === "error" || job.status === "approval_required" ? job.error : undefined,
+    approvalRequired: job.status === "approval_required",
+    approvalId: job.status === "approval_required" ? job.approvalId : undefined,
     elapsedMs: Date.now() - job.createdAt,
   }
 }
