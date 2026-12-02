@@ -43,6 +43,10 @@ export async function POST(req: Request) {
         finishJob(job.id, { image: `data:image/png;base64,${base64}`, size: picked });
       } catch (err) {
         console.error("[ai/image] job error:", err);
+        if (err instanceof SurvibeGatewayError && err.approvalRequired) {
+          requireJobApproval(job.id, err.approvalId, err.message);
+          return;
+        }
         failJob(job.id, err instanceof Error ? err.message : "Image generation failed.");
       }
     })();
