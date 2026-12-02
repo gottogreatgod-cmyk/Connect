@@ -139,6 +139,8 @@ async function runBuildJob(jobId: string, body: BuildBody, authorization: string
         }
         updateStep(jobId, readerIndex, { status: 'done' })
       } catch (err) {
+        // Never swallow Survibe auth, policy, budget or approval responses.
+        if (err instanceof SurvibeGatewayError) throw err
         updateStep(jobId, readerIndex, {
           status: 'done',
           detail: 'site unreachable — continuing without it',
@@ -168,6 +170,8 @@ async function runBuildJob(jobId: string, body: BuildBody, authorization: string
         }
         updateStep(jobId, searchIndex, { status: 'done', detail: `${results?.length ?? 0} sources` })
       } catch (err) {
+        // Never turn a Survibe denial, budget block or approval into a silent skip.
+        if (err instanceof SurvibeGatewayError) throw err
         updateStep(jobId, searchIndex, { status: 'done', detail: 'skipped' })
         console.error('[copilot] web_search failed:', err)
       }
@@ -272,6 +276,8 @@ Respond with STRICT JSON only — no markdown fences, no commentary. Shape:
             const url = response.results?.[0]?.original_url
             return url ? { propKey, url } : null
           } catch (err) {
+            // Provider failures can be optional; Survibe governance failures cannot.
+            if (err instanceof SurvibeGatewayError) throw err
             console.error('[copilot] image sourcing failed:', err)
             return null
           }
