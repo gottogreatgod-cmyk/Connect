@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
-import ZAI from "z-ai-web-dev-sdk";
+import SurvibeGateway from "@/lib/survibe-sdk";
+import { SurvibeGatewayError } from "@/lib/survibe-gateway";
 import { createJob, failJob, finishJob, getJob, jobView } from "@/lib/ai-jobs";
 
 /**
@@ -34,7 +35,7 @@ export async function POST(req: Request) {
     /* fire-and-forget: the render runs while the client polls */
     void (async () => {
       try {
-        const zai = await ZAI.create();
+        const zai = await SurvibeGateway.create(req.headers.get("authorization"));
         const res = await zai.images.generations.create({ prompt: clean, size: picked as "1024x1024" });
         const base64 = res.data?.[0]?.base64;
         if (!base64) throw new Error("The model returned no image.");
