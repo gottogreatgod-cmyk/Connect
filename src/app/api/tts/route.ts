@@ -37,6 +37,7 @@ export async function POST(request: Request) {
     })
 
     const arrayBuffer = await response.arrayBuffer()
+    const audioMime = response.mimeType || "audio/wav"
     const buffer = Buffer.from(new Uint8Array(arrayBuffer))
 
     if (buffer.length === 0) {
@@ -46,7 +47,7 @@ export async function POST(request: Request) {
     return new NextResponse(buffer, {
       status: 200,
       headers: {
-        'Content-Type': 'audio/wav',
+        'Content-Type': audioMime,
         'Content-Length': buffer.length.toString(),
         'Cache-Control': 'no-cache',
       },
