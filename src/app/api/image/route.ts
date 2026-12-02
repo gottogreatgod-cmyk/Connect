@@ -1,172 +1,81 @@
-import { NextResponse } from 'next/server'
-import ZAI from 'z-ai-web-dev-sdk'
+import { NextResponse } from "next/server";
+import { createSurvibeClient } from "@/lib/survibe-sdk";
+import { SurvibeGatewayError, scopeKeyForAuthorization } from "@/lib/survibe-gateway";
+import { createJob, failJob, finishJob, getJob, jobView, requireJobApproval } from "@/lib/ai-jobs";
 
-const SUPPORTED_SIZES = [
-  '1024x1024',
-  '768x1344',
-  '864x1152',
-  '1344x768',
-  '1152x864',
-  '1440x720',
-  '720x1440',
-] as const
+export const dynamic = "force-dynamic";
 
-const MAX_PROMPT_LENGTH = 1000
-const JOB_TTL_MS = 15 * 60 * 1000
+const SUPPORTED_SIZES = new Set([
+  "1024x1024", "768x1344", "864x1152", "1344x768", "1152x864", "1440x720", "720x1440",
+]);
+const MAX_PROMPT_LENGTH = 1000;
 
-type JobStatus = 'pending' | 'done' | 'error'
-
-type Job = {
-  status: JobStatus
-  image?: string
-  error?: string
-  createdAt: number
+function record(value: unknown): Record<string, unknown> {
+  return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
 }
 
-/**
- * In-memory job store. The Next.js dev server is a long-lived process, so
- * module-level state persists across requests. Jobs are pruned by TTL to keep
- * memory bounded.
- */
-const jobs = new Map<string, Job>()
-
-function pruneJobs() {
-  const now = Date.now()
-  for (const [id, job] of jobs) {
-    if (now - job.createdAt > JOB_TTL_MS) {
-      jobs.delete(id)
-    }
-  }
-}
-
-// Never cache poll responses
-export const dynamic = 'force-dynamic'
-
-/**
- * POST /api/image — starts an image generation job in the background and
- * returns a jobId immediately. Long-running work must not block the HTTP
- * response, otherwise gateway/proxy timeouts return HTML error pages that
- * break client JSON parsing.
- */
+/** Legacy /api/image alias. Provider execution and approvals remain in Survibe. */
 export async function POST(request: Request) {
+  let scopeKey: string;
   try {
-    pruneJobs()
+    scopeKey = scopeKeyForAuthorization(request.headers.get("authorization"));
+    const body = await request.json() as { prompt?: string; size?: string };
+    const prompt = typeof body.prompt === "string" ? body.prompt.trim() : "";
+    if (!prompt) return NextResponse.json({ error: "A prompt is required." }, { status: 400 });
+    if (prompt.length > MAX_PROMPT_LENGTH) return NextResponse.json({ error: "Prompt is too long." }, { status: 400 });
+    const size = body.size && SUPPORTED_SIZES.has(body.size) ? body.size : "1024x1024";
+    const job = createJob("image", scopeKey);
+    const authorization = request.headers.get("authorization");
 
-    const body = (await request.json()) as {
-      prompt?: string
-      size?: string
-    }
-
-    const prompt = typeof body.prompt === 'string' ? body.prompt.trim() : ''
-
-    if (!prompt) {
-      return NextResponse.json(
-        { error: 'A prompt is required.' },
-        { status: 400 }
-      )
-    }
-
-    if (prompt.length > MAX_PROMPT_LENGTH) {
-      return NextResponse.json(
-        { error: `Prompt must be under ${MAX_PROMPT_LENGTH} characters.` },
-        { status: 400 }
-      )
-    }
-
-    const size = (SUPPORTED_SIZES as readonly string[]).includes(
-      body.size ?? ''
-    )
-      ? (body.size as (typeof SUPPORTED_SIZES)[number])
-      : '1024x1024'
-
-    const jobId = crypto.randomUUID()
-    jobs.set(jobId, { status: 'pending', createdAt: Date.now() })
-
-    // Fire-and-forget: generate in the background, update the job when done.
     void (async () => {
       try {
-        const zai = await ZAI.create()
-
-        const response = await zai.images.generations.create({
-          prompt,
-          size,
-        })
-
-        const base64 = response.data[0]?.base64
-
-        if (!base64) {
-          jobs.set(jobId, {
-            status: 'error',
-            error: 'The model returned no image. Please try again.',
-            createdAt: Date.now(),
-          })
-          return
+        const client = await createSurvibeClient(authorization);
+        const response = await client.images.generations.create({ prompt, size });
+        const data = record(Array.isArray(response.data) ? response.data[0] : undefined);
+        const base64 = typeof data.base64 === "string" ? data.base64 : "";
+        const url = typeof data.url === "string" ? data.url : "";
+        if (!base64 && !url) throw new Error("Survibe returned no image output.");
+        finishJob(job.id, {
+          image: base64 ? "data:image/png;base64," + base64 : url,
+          mimeType: "image/png",
+        });
+      } catch (error) {
+        if (error instanceof SurvibeGatewayError && error.approvalRequired) {
+          requireJobApproval(job.id, error.approvalId, error.message);
+          return;
         }
-
-        jobs.set(jobId, {
-          status: 'done',
-          image: `data:image/png;base64,${base64}`,
-          createdAt: Date.now(),
-        })
-      } catch (err) {
-        console.error(`[api/image] Job ${jobId} failed:`, err)
-        jobs.set(jobId, {
-          status: 'error',
-          error:
-            err instanceof Error
-              ? err.message
-              : 'Image generation failed. Please try again.',
-          createdAt: Date.now(),
-        })
+        failJob(job.id, error instanceof Error ? error.message : "Image generation failed.");
       }
-    })()
+    })();
 
-    return NextResponse.json({ jobId }, { status: 202 })
+    return NextResponse.json({ jobId: job.id }, { status: 202 });
   } catch (error) {
-    console.error('[api/image] Error starting job:', error)
     return NextResponse.json(
-      {
-        error:
-          error instanceof Error
-            ? error.message
-            : 'Could not start image generation.',
-      },
-      { status: 500 }
-    )
+      { error: error instanceof Error ? error.message : "Could not start image generation." },
+      { status: error instanceof SurvibeGatewayError ? error.status : 503 },
+    );
   }
 }
 
-/**
- * GET /api/image?jobId=... — polls the status of a generation job.
- */
+/** Scope-bound polling; a job id alone cannot read another caller's image. */
 export async function GET(request: Request) {
-  const jobId = new URL(request.url).searchParams.get('jobId')
-
-  if (!jobId) {
-    return NextResponse.json(
-      { error: 'A jobId query parameter is required.' },
-      { status: 400 }
-    )
+  let scopeKey: string;
+  try { scopeKey = scopeKeyForAuthorization(request.headers.get("authorization")); }
+  catch (error) {
+    return NextResponse.json({ error: error instanceof Error ? error.message : "Unauthorized." }, { status: 401 });
   }
-
-  pruneJobs()
-
-  const job = jobs.get(jobId)
-
-  if (!job) {
-    return NextResponse.json(
-      { status: 'error', error: 'Job not found — it may have expired. Please generate again.' },
-      { status: 404 }
-    )
+  const jobId = new URL(request.url).searchParams.get("jobId") || "";
+  const job = getJob(jobId, scopeKey);
+  if (!job) return NextResponse.json({ status: "error", error: "Job not found or expired." }, { status: 404 });
+  const view = jobView(job);
+  if (job.status === "approval_required") {
+    return NextResponse.json({ ...view, status: job.status, approvalRequired: true, approvalId: job.approvalId });
   }
-
-  if (job.status === 'pending') {
-    return NextResponse.json({ status: 'pending' })
-  }
-
-  if (job.status === 'done') {
-    return NextResponse.json({ status: 'done', image: job.image })
-  }
-
-  return NextResponse.json({ status: 'error', error: job.error })
+  const result = record(job.result);
+  return NextResponse.json({
+    ...view,
+    status: job.status,
+    image: job.status === "done" ? result.image ?? null : null,
+    error: job.status === "error" ? job.error ?? null : null,
+  });
 }
