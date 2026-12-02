@@ -69,6 +69,7 @@ export async function POST(req: Request) {
       brief: typeof ctx.brief === "string" ? ctx.brief : undefined,
     },
     hint: body.hint === "site" ? ("site" as const) : null,
+    authorization: req.headers.get("authorization"),
   };
 
   /* compatibility mode — the original single-shot JSON */
