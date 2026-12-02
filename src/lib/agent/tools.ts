@@ -177,14 +177,14 @@ export async function siteAnalyze(query: string, authorization?: string | null):
       const result = await client.functions.invoke("page_reader", { url })
       const html = typeof result?.data?.html === "string" ? result.data.html : ""
       pageText = html
-        .replace(/<script[\\s\\S]*?<\\/script>/gi, " ")
-        .replace(/<style[\\s\\S]*?<\\/style>/gi, " ")
+        .replace(/<script[\s\S]*?<\/script>/gi, " ")
+        .replace(/<style[\s\S]*?<\/style>/gi, " ")
         .replace(/<[^>]+>/g, " ")
         .replace(/&nbsp;/g, " ")
         .replace(/&amp;/g, "&")
         .replace(/&lt;/g, "<")
         .replace(/&gt;/g, ">")
-        .replace(/\\s+/g, " ")
+        .replace(/\s+/g, " ")
         .trim()
         .slice(0, 6000)
       fetched = pageText.length > 100
@@ -196,19 +196,18 @@ export async function siteAnalyze(query: string, authorization?: string | null):
   }
 
   const reference = fetched
-    ? `URL: ${url}\\n\\nFETCHED PAGE TEXT:\\n${pageText}`
+    ? `URL: ${url}\n\nFETCHED PAGE TEXT:\n${pageText}`
     : url
       ? `URL: ${url} (page reader could not retrieve this source — analyze from the URL itself and identify that retrieval was unavailable)`
-      : `USER-DESCRIBED REFERENCE:\\n${query}`
+      : `USER-DESCRIBED REFERENCE:\n${query}`
 
   const analysis = await chat([
     { role: "assistant", content: ANALYZE_PROMPT },
-    { role: "user", content: `Analyze this reference:\\n\\n${reference}` },
+    { role: "user", content: `Analyze this reference:\n\n${reference}` },
   ], {}, authorization)
 
   return { analysis, fetched, url }
 }
-
 // ── tool: knowledge.answer ───────────────────────────────────────────────
 
 export async function knowledgeAnswer(
