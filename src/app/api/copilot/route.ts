@@ -5,6 +5,7 @@ import {
   createPipelineJob,
   failJob,
   finishJob,
+  getPipelineJob,
   getPipelineJobForScope,
   updateStep,
   type PipelineStep,
@@ -119,7 +120,7 @@ interface BuildBody {
 }
 
 async function runBuildJob(jobId: string, body: BuildBody, authorization: string | null) {
-  const job = getPipelineJobForScope(jobId, scopeKey)
+  const job = getPipelineJob(jobId)
   if (!job) return
   const brief = (body.brief ?? '').trim().slice(0, 1500)
 
@@ -449,7 +450,7 @@ export async function GET(request: Request) {
   if (!jobId) {
     return NextResponse.json({ error: 'A jobId is required.' }, { status: 400 })
   }
-  const job = getPipelineJob(jobId)
+  const job = getPipelineJobForScope(jobId, scopeKey)
   if (!job) {
     return NextResponse.json(
       { status: 'error', error: 'Job not found — it may have expired. Please build again.' },
