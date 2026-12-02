@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { createSurvibeClient } from "@/lib/survibe-sdk";
-import { SurvibeGatewayError, scopeKeyForAuthorization } from "@/lib/survibe-gateway";
+import { getSurvibeAuthorization, SurvibeGatewayError, scopeKeyForAuthorization } from "@/lib/survibe-gateway";
 import { createJob, failJob, finishJob, getJob, jobView, requireJobApproval } from "@/lib/ai-jobs";
 
 export const dynamic = "force-dynamic";
@@ -18,14 +18,14 @@ function record(value: unknown): Record<string, unknown> {
 export async function POST(request: Request) {
   let scopeKey: string;
   try {
-    scopeKey = scopeKeyForAuthorization(request.headers.get("authorization"));
+    scopeKey = scopeKeyForAuthorization(getSurvibeAuthorization(request));
     const body = await request.json() as { prompt?: string; size?: string };
     const prompt = typeof body.prompt === "string" ? body.prompt.trim() : "";
     if (!prompt) return NextResponse.json({ error: "A prompt is required." }, { status: 400 });
     if (prompt.length > MAX_PROMPT_LENGTH) return NextResponse.json({ error: "Prompt is too long." }, { status: 400 });
     const size = body.size && SUPPORTED_SIZES.has(body.size) ? body.size : "1024x1024";
     const job = createJob("image", scopeKey);
-    const authorization = request.headers.get("authorization");
+    const authorization = getSurvibeAuthorization(request);
 
     void (async () => {
       try {
@@ -60,7 +60,7 @@ export async function POST(request: Request) {
 /** Scope-bound polling; a job id alone cannot read another caller's image. */
 export async function GET(request: Request) {
   let scopeKey: string;
-  try { scopeKey = scopeKeyForAuthorization(request.headers.get("authorization")); }
+  try { scopeKey = scopeKeyForAuthorization(getSurvibeAuthorization(request)); }
   catch (error) {
     return NextResponse.json({ error: error instanceof Error ? error.message : "Unauthorized." }, { status: 401 });
   }
