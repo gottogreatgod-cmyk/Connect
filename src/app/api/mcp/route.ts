@@ -382,7 +382,7 @@ async function toolReferenceToBrief(base: string, args: Record<string, unknown>,
         "Reply with EXACTLY one line, max 20 words, in the shape: 'a <what they do> in <city if known> that <conversion goal>'. " +
         "No quotes, no preamble, no explanation — just the line.",
       messages: [{ role: "user", content: `Website: ${read.title ?? url}\n\nPAGE TEXT:\n${text}` }],
-    }),
+    }, authorization),
   );
   const chat = await callRoute(chatRes);
   return { url: read.url, title: read.title, brief: (chat.reply ?? "").replace(/^["']|["']$/g, "").trim(), raw_error: chat.error };
@@ -411,7 +411,7 @@ async function toolCopyPersonas(base: string, args: Record<string, unknown>, aut
         `Answer with EXACTLY four lines, each starting with the label, nothing else:\n` +
         `HEADLINE: <max 8 words>\nTAGLINE: <one sentence>\nCTA: <max 4 words, a button label>\nABOUT: <2 sentences>`,
       messages: [{ role: "user", content: `Write the launch copy for ${business}${city ? ` in ${city}` : ""}.` }],
-    }),
+    }, authorization),
   );
   const out = await callRoute(res);
   return { persona: personaId, voice: style, copy: out.reply ?? null, error: out.error };
@@ -431,7 +431,7 @@ async function toolBuilderPick(base: string, args: Record<string, unknown>, auth
       messages: [{ role: "user", content: brief }],
       context,
       hint: "site",
-    }),
+    }, authorization),
   );
   return callRoute(res);
 }
@@ -444,7 +444,7 @@ async function toolTts(base: string, args: Record<string, unknown>, authorizatio
       text,
       voice: typeof args.voice === "string" ? args.voice : undefined,
       speed: typeof args.speed === "number" ? args.speed : undefined,
-    }),
+    }, authorization),
   );
   const out = await callRoute(res);
   if (Array.isArray(out.parts)) {
