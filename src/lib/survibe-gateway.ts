@@ -56,6 +56,32 @@ export function requireSurvibeAuthorization(value: string | null | undefined): s
 }
 
 /** Opaque local job partition. The bearer itself is never persisted. */
+
+/**
+ * Resolve the caller's Survibe bearer from an explicit Authorization header
+ * or a same-origin HttpOnly session cookie. The cookie contains a short-lived
+ * Survibe access token, not a provider credential or service token.
+ *
+ * The Survibe HostPort remains responsible for validating signature, issuer,
+ * audience, expiry, tenant and permissions. This adapter does not trust
+ * identity claims supplied in JSON or unverified headers.
+ */
+export function getSurvibeAuthorization(request: Request): string | null {
+  const header = request.headers.get("authorization")?.trim();
+  if (header && /^Bearer\\s+[^\\s]+$/i.test(header)) return header;
+
+  const cookieHeader = request.headers.get("cookie") || "";
+  const cookie = cookieHeader.split(";").map((part) => part.trim())
+    .find((part) => part.startsWith("survibe_access_token="));
+  if (!cookie) return null;
+
+  const raw = cookie.slice("survibe_access_token=".length);
+  let token = raw;
+  try { token = decodeURIComponent(raw); } catch { return null; }
+  if (!token || /[\\s;,]/.test(token)) return null;
+  return /^Bearer\\s+/i.test(token) ? token : "Bearer " + token;
+}
+
 export function scopeKeyForAuthorization(value: string | null | undefined): string {
   const authorization = requireSurvibeAuthorization(value);
   return createHash("sha256").update(authorization).digest("hex").slice(0, 40);
