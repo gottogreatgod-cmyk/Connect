@@ -7,7 +7,7 @@
  * this store: POST starts a job and returns an id instantly, GET polls.
  */
 
-export type JobStatus = 'pending' | 'done' | 'error'
+export type JobStatus = 'pending' | 'done' | 'error' | 'approval_required'
 
 export interface Job<T = unknown> {
   /** Opaque SHA-256 partition of an authenticated Survibe bearer. */
@@ -15,6 +15,7 @@ export interface Job<T = unknown> {
   status: JobStatus
   result?: T
   error?: string
+  approvalId?: string
   createdAt: number
 }
 
@@ -83,6 +84,14 @@ export function finishJob(jobId: string, result: unknown) {
   if (!job) return
   job.status = 'done'
   job.result = result
+}
+
+export function requirePipelineApproval(jobId: string, approvalId: string | undefined, error: string) {
+  const job = jobs.get(jobId)
+  if (!job) return
+  job.status = 'approval_required'
+  job.error = error
+  if (approvalId) job.approvalId = approvalId
 }
 
 export function failJob(jobId: string, error: string) {
