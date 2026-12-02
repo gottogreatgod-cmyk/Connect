@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server'
+import { getSurvibeAuthorization } from "@/lib/survibe-gateway";
 import SurvibeGateway, { SurvibeGatewayError } from "@/lib/survibe-sdk"
 
 type ChatMessage = {
@@ -43,7 +44,7 @@ export async function POST(request: Request) {
       )
     }
 
-    const zai = await SurvibeGateway.create(request.headers.get("authorization"))
+    const zai = await SurvibeGateway.create(getSurvibeAuthorization(request))
 
     const completion = await zai.chat.completions.create({
       messages: [
