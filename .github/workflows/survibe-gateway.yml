@@ -23,5 +23,45 @@ jobs:
         run: bun install --frozen-lockfile
       - name: Reject direct provider SDKs outside Survibe
         run: bun run check:survibe-gateway
+      - name: Lint Survibe gateway and migrated Connect routes
+        run: >-
+          bunx eslint
+          src/lib/survibe-gateway.ts
+          src/lib/survibe-sdk.ts
+          src/lib/sdk.ts
+          src/lib/ai/llm.ts
+          src/lib/ai-jobs.ts
+          src/lib/jobs.ts
+          src/lib/media/sdk.ts
+          src/lib/media/scope.ts
+          src/engine/agent-loop.ts
+          src/app/api/ai/chat/route.ts
+          src/app/api/ai/search/route.ts
+          src/app/api/ai/reader/route.ts
+          src/app/api/ai/image/route.ts
+          src/app/api/ai/video/route.ts
+          src/app/api/ai/tts/route.ts
+          src/app/api/ai/asr/route.ts
+          src/app/api/ai/vlm/route.ts
+          src/app/api/ai/agent/route.ts
+          src/app/api/copilot/route.ts
+          src/app/api/mcp/route.ts
+          src/app/api/chat/route.ts
+          src/app/api/concierge/route.ts
+          src/app/api/image/route.ts
+          src/app/api/video/route.ts
+          src/app/api/asr/route.ts
+          src/app/api/tts/route.ts
+          src/app/api/vlm/route.ts
+          src/app/api/web-search/route.ts
+          src/app/api/image-search/route.ts
+          src/app/api/media/image/route.ts
+          src/app/api/media/video/route.ts
+          src/app/api/media/video/status/route.ts
+          src/app/api/media/asr/route.ts
+          src/app/api/media/tts/route.ts
+          'src/app/api/media/[id]/route.ts'
+          src/app/api/media/route.ts
+          tests/survibe-gateway.test.ts
       - name: Test Survibe command gateway boundary
         run: bun run test:survibe-gateway
