@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server"
 import { db } from "@/lib/db"
-import { scopeKeyForAuthorization } from "@/lib/survibe-gateway"
+import { getSurvibeAuthorization, scopeKeyForAuthorization } from "@/lib/survibe-gateway"
 import { mediaBelongsToScope, releaseMediaScope } from "@/lib/media/scope"
 
 export const dynamic = "force-dynamic"
@@ -15,7 +15,7 @@ export async function GET(
   { params }: { params: Promise<{ id: string }> },
 ) {
   let scopeKey: string
-  try { scopeKey = scopeKeyForAuthorization(req.headers.get("authorization")) }
+  try { scopeKey = scopeKeyForAuthorization(getSurvibeAuthorization(req)) }
   catch (error) { return NextResponse.json({ error: error instanceof Error ? error.message : "Unauthorized." }, { status: 401 }) }
   const { id } = await params
   const media = await db.media.findUnique({ where: { id } }).catch(() => null)
@@ -63,7 +63,7 @@ export async function DELETE(
   { params }: { params: Promise<{ id: string }> },
 ) {
   let scopeKey: string
-  try { scopeKey = scopeKeyForAuthorization(req.headers.get("authorization")) }
+  try { scopeKey = scopeKeyForAuthorization(getSurvibeAuthorization(req)) }
   catch (error) { return NextResponse.json({ error: error instanceof Error ? error.message : "Unauthorized." }, { status: 401 }) }
   const { id } = await params
   try {
