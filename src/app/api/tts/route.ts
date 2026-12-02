@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server'
-import { getZAI } from '@/lib/sdk'
+import { getZAI } from "@/lib/sdk"
+import { SurvibeGatewayError } from "@/lib/survibe-gateway"
 
 export const dynamic = 'force-dynamic'
 
@@ -26,7 +27,7 @@ export async function POST(request: Request) {
       : 'jam'
     const speed = typeof body.speed === 'number' && body.speed >= 0.5 && body.speed <= 2 ? body.speed : 1
 
-    const zai = await getZAI()
+    const zai = await getZAI(request.headers.get("authorization"))
     const response = await zai.audio.tts.create({
       input: text,
       voice,
@@ -54,7 +55,7 @@ export async function POST(request: Request) {
     console.error('[api/tts]', error)
     return NextResponse.json(
       { error: error instanceof Error ? error.message : 'Speech synthesis failed.' },
-      { status: 500 },
+      { status: error instanceof SurvibeGatewayError ? error.status : 503 },
     )
   }
 }
