@@ -92,6 +92,25 @@ describe("Connect Survibe gateway", () => {
     expect((completion.choices as Array<{ message: { content: string } }>)[0]?.message.content).toBe("Compat reply");
   });
 
+
+  test("legacy Connect TTS facade concatenates every Survibe speech chunk", async () => {
+    process.env.SURVIBE_GATEWAY_URL = "https://survibe.example.test";
+    globalThis.fetch = async () => new Response(JSON.stringify({
+      ok: true,
+      output: {
+        parts: [
+          "data:audio/wav;base64," + Buffer.from([1, 2, 3]).toString("base64"),
+          "data:audio/wav;base64," + Buffer.from([4, 5, 6]).toString("base64"),
+        ],
+      },
+      receipt: { runId: "run-tts", status: "passed" },
+    }), { status: 200, headers: { "content-type": "application/json" } });
+    const client = await createSurvibeClient("Bearer verified-user-token");
+    const audio = await client.audio.tts.create({ input: "A longer sentence split into chunks." });
+    const bytes = Buffer.from(await audio.arrayBuffer());
+    expect([...bytes]).toEqual([1, 2, 3, 4, 5, 6]);
+  });
+
   test("returns approval-required without executing a local provider fallback", async () => {
     process.env.SURVIBE_GATEWAY_URL = "https://survibe.example.test";
     globalThis.fetch = async () => new Response(JSON.stringify({
