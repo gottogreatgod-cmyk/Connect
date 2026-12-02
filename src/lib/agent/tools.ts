@@ -234,7 +234,7 @@ export async function knowledgeAnswer(
       role: "user",
       content: `${memoryBlock}${historyBlock}\n## QUESTION\n${question}`,
     },
-  ])
+  ], {}, authorization)
 }
 
 // ── tool: clarify (structured questions) ─────────────────────────────────
@@ -247,7 +247,7 @@ export async function clarifyReply(questions: string[], authorization?: string |
   return chat([
     { role: "assistant", content: CLARIFY_PROMPT },
     { role: "user", content: `User request to clarify around:\n${list}` },
-  ])
+  ], {}, authorization)
 }
 
 // ── helpers ──────────────────────────────────────────────────────────────
