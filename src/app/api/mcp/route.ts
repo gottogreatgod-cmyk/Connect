@@ -13,7 +13,6 @@ import { POST as readerPost } from "@/app/api/ai/reader/route";
 import { GET as skillsGet } from "@/app/api/skills/route";
 import { GET as skillDetailGet } from "@/app/api/skills/[id]/route";
 import { GET as censusGet } from "@/app/api/census/route";
-import ZAI from "z-ai-web-dev-sdk";
 
 /**
  * /api/mcp — the system as ONE MCP server. The all-in-one move:
@@ -56,7 +55,7 @@ const SERVER_INFO = {
 const CORS_HEADERS: Record<string, string> = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
-  "Access-Control-Allow-Headers": "Content-Type, Mcp-Session-Id, Mcp-Protocol-Version",
+  "Access-Control-Allow-Headers": "Content-Type, Authorization, Mcp-Session-Id, Mcp-Protocol-Version",
 };
 
 export async function OPTIONS(): Promise<NextResponse> {
@@ -314,10 +313,10 @@ const TOOLS: McpTool[] = [
 
 /* ── internal route calls (same behavior as the REST API, zero drift) ─ */
 
-function makeReq(base: string, path: string, body?: unknown): Request {
+function makeReq(base: string, path: string, body?: unknown, authorization?: string | null): Request {
   return new Request(`${base}${path}`, {
     method: body === undefined ? "GET" : "POST",
-    headers: body === undefined ? {} : { "Content-Type": "application/json" },
+    headers: { ...(body === undefined ? {} : { "Content-Type": "application/json" }), ...(authorization ? { Authorization: authorization } : {}) },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
 }
@@ -368,10 +367,10 @@ async function toolSkillDetail(base: string, args: Record<string, unknown>): Pro
 }
 
 /** the openmontage pattern — reader extracts, chat distills */
-async function toolReferenceToBrief(base: string, args: Record<string, unknown>): Promise<unknown> {
+async function toolReferenceToBrief(base: string, args: Record<string, unknown>, authorization: string | null): Promise<unknown> {
   const url = typeof args.url === "string" ? args.url.trim() : "";
   if (!url) return { error: "url required" };
-  const readRes = await readerPost(makeReq(base, "/api/ai/reader", { url }));
+  const readRes = await readerPost(makeReq(base, "/api/ai/reader", { url }, authorization));
   const read = await callRoute(readRes);
   if (read.error) return read;
   const text = String(read.text ?? "").slice(0, 5000);
@@ -396,7 +395,7 @@ const PERSONA_STYLES: Record<string, string> = {
   bold: "Write in a bold, playful, energetic voice — direct address, a little cheeky, but never cringe.",
 }
 
-async function toolCopyPersonas(base: string, args: Record<string, unknown>): Promise<unknown> {
+async function toolCopyPersonas(base: string, args: Record<string, unknown>, authorization: string | null): Promise<unknown> {
   const business = typeof args.business === "string" ? args.business.trim().slice(0, 80) : "";
   if (!business) return { error: "business required" };
   const city = typeof args.city === "string" ? args.city.trim().slice(0, 60) : "";
@@ -419,7 +418,7 @@ async function toolCopyPersonas(base: string, args: Record<string, unknown>): Pr
 }
 
 /** the builder's Generate button, headless */
-async function toolBuilderPick(base: string, args: Record<string, unknown>): Promise<unknown> {
+async function toolBuilderPick(base: string, args: Record<string, unknown>, authorization: string | null): Promise<unknown> {
   const brief = typeof args.brief === "string" ? args.brief.trim().slice(0, 800) : "";
   if (!brief) return { error: "brief required" };
   const context: Record<string, string> = {};
@@ -437,7 +436,7 @@ async function toolBuilderPick(base: string, args: Record<string, unknown>): Pro
   return callRoute(res);
 }
 
-async function toolTts(base: string, args: Record<string, unknown>): Promise<unknown> {
+async function toolTts(base: string, args: Record<string, unknown>, authorization: string | null): Promise<unknown> {
   const text = typeof args.text === "string" ? args.text : "";
   const maxChars = typeof args.maxChars === "number" ? Math.max(1000, Math.min(400000, args.maxChars)) : 60000;
   const res = await ttsPost(
@@ -602,7 +601,7 @@ function toolText(payload: unknown, isError = false) {
   return { content: [{ type: "text", text }], isError }
 }
 
-async function callTool(base: string, name: string, args: Record<string, unknown>): Promise<{ content: { type: string; text: string }[]; isError?: boolean }> {
+async function callTool(base: string, name: string, args: Record<string, unknown>, authorization: string | null): Promise<{ content: { type: string; text: string }[]; isError?: boolean }> {
   try {
     switch (name) {
       case "census":
@@ -612,17 +611,17 @@ async function callTool(base: string, name: string, args: Record<string, unknown
       case "skill_detail":
         return toolText(await toolSkillDetail(base, args));
       case "reference_to_brief":
-        return toolText(await toolReferenceToBrief(base, args));
+        return toolText(await toolReferenceToBrief(base, args, authorization));
       case "copy_personas":
-        return toolText(await toolCopyPersonas(base, args));
+        return toolText(await toolCopyPersonas(base, args, authorization));
       case "builder_pick":
-        return toolText(await toolBuilderPick(base, args));
+        return toolText(await toolBuilderPick(base, args, authorization));
       case "ai_chat": {
-        const res = await chatPost(makeReq(base, "/api/ai/chat", args));
+        const res = await chatPost(makeReq(base, "/api/ai/chat", args, authorization));
         return toolText(await callRoute(res));
       }
       case "ai_image": {
-        const res = await imagePost(makeReq(base, "/api/ai/image", args));
+        const res = await imagePost(makeReq(base, "/api/ai/image", args, authorization));
         const out = await callRoute(res);
         if (out.jobId) {
           return toolText({ ...out, note: "job started — poll with ai_job_status { kind: 'image', jobId } until status is done; result.image is a data URL." });
@@ -630,7 +629,7 @@ async function callTool(base: string, name: string, args: Record<string, unknown
         return toolText(out, !!out.error);
       }
       case "ai_video": {
-        const res = await videoPost(makeReq(base, "/api/ai/video", args));
+        const res = await videoPost(makeReq(base, "/api/ai/video", args, authorization));
         const out = await callRoute(res);
         if (out.jobId) {
           return toolText({ ...out, note: "job started — poll with ai_job_status { kind: 'video', jobId } until status is done (minutes); result.video is a URL." });
@@ -641,25 +640,25 @@ async function callTool(base: string, name: string, args: Record<string, unknown
         const kind = args.kind === "video" ? "video" : "image";
         const jobId = typeof args.jobId === "string" ? args.jobId : "";
         const get = kind === "video" ? videoGet : imageGet;
-        const res = await get(makeReq(base, `/api/ai/${kind}?jobId=${encodeURIComponent(jobId)}`));
+        const res = await get(makeReq(base, `/api/ai/${kind}?jobId=${encodeURIComponent(jobId)}`, undefined, authorization));
         return toolText(await callRoute(res));
       }
       case "ai_tts":
-        return toolText(await toolTts(base, args));
+        return toolText(await toolTts(base, args, authorization));
       case "ai_asr": {
-        const res = await asrPost(makeReq(base, "/api/ai/asr", args));
+        const res = await asrPost(makeReq(base, "/api/ai/asr", args, authorization));
         return toolText(await callRoute(res));
       }
       case "ai_vlm": {
-        const res = await vlmPost(makeReq(base, "/api/ai/vlm", args));
+        const res = await vlmPost(makeReq(base, "/api/ai/vlm", args, authorization));
         return toolText(await callRoute(res));
       }
       case "ai_search": {
-        const res = await searchPost(makeReq(base, "/api/ai/search", args));
+        const res = await searchPost(makeReq(base, "/api/ai/search", args, authorization));
         return toolText(await callRoute(res));
       }
       case "ai_reader": {
-        const res = await readerPost(makeReq(base, "/api/ai/reader", args));
+        const res = await readerPost(makeReq(base, "/api/ai/reader", args, authorization));
         return toolText(await callRoute(res));
       }
       default:
@@ -739,7 +738,7 @@ export async function POST(req: Request): Promise<NextResponse> {
         const name = typeof params.name === "string" ? params.name : "";
         const args = (params.arguments && typeof params.arguments === "object" ? params.arguments : {}) as Record<string, unknown>;
         if (!name) return rpcErr(msg.id, -32602, "Missing tool name.");
-        const result = await callTool(base, name, args);
+        const result = await callTool(base, name, args, req.headers.get("authorization"));
         return rpcOk(msg.id, result);
       }
       case "resources/list":
