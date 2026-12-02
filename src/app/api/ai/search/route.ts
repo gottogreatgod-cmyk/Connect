@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
-import ZAI from "z-ai-web-dev-sdk";
+import SurvibeGateway from "@/lib/survibe-sdk";
+import { SurvibeGatewayError } from "@/lib/survibe-gateway";
 
 /**
  * POST /api/ai/search — the Web Search skill, synchronous.
@@ -28,12 +29,13 @@ export async function POST(req: Request) {
     }
     const count = typeof num === "number" ? Math.min(12, Math.max(3, Math.round(num))) : 8;
 
-    const zai = await ZAI.create();
+    const zai = await SurvibeGateway.create(req.headers.get("authorization"));
 
     if (engine === "image") {
       const res = await zai.images.search.create({ query: clean, count });
       if (!res?.success || !Array.isArray(res.results)) {
-        return NextResponse.json({ error: res?.error ?? "The image search returned nothing." }, { status: 200 });
+        return NextResponse.json({ error: res?.error ?? "The image search returned nothing." }, { status: error instanceof SurvibeGatewayError ? error.status : 503 },
+    );
       }
       return NextResponse.json({
         engine: "image",
@@ -57,7 +59,7 @@ export async function POST(req: Request) {
     console.error("[ai/search] error:", error);
     return NextResponse.json(
       { error: error instanceof Error ? error.message : "The search service is briefly unavailable." },
-      { status: 200 },
+      { status: error instanceof SurvibeGatewayError ? error.status : 503 },
     );
   }
 }
