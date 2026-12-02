@@ -34,8 +34,7 @@ export async function POST(req: Request) {
     if (engine === "image") {
       const res = await zai.images.search.create({ query: clean, count });
       if (!res?.success || !Array.isArray(res.results)) {
-        return NextResponse.json({ error: res?.error ?? "The image search returned nothing." }, { status: error instanceof SurvibeGatewayError ? error.status : 503 },
-    );
+        return NextResponse.json({ error: res?.error ?? "The image search returned nothing." }, { status: 502 });
       }
       return NextResponse.json({
         engine: "image",
