@@ -1,0 +1,25 @@
+name: Survibe gateway contract
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches:
+      - feat/survibe-single-provider-gateway-2026-12
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  gateway-contract:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+      - name: Install locked dependencies
+        run: bun install --frozen-lockfile
+      - name: Test Survibe command gateway boundary
+        run: bun run test:survibe-gateway
