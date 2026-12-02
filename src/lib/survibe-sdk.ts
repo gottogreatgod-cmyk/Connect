@@ -38,7 +38,7 @@ export interface SurvibeSdkClient {
   video: { generations: { create(input: JsonRecord): Promise<JsonRecord> } };
   async: { result: { query(taskId: string, providerId?: string): Promise<JsonRecord> } };
   audio: {
-    tts: { create(input: JsonRecord): Promise<{ arrayBuffer(): Promise<ArrayBuffer> }> };
+    tts: { create(input: JsonRecord): Promise<{ arrayBuffer(): Promise<ArrayBuffer>; mimeType: string }> };
     asr: { create(input: JsonRecord): Promise<JsonRecord> };
   };
 }
@@ -176,6 +176,7 @@ export async function createSurvibeClient(authorization: string | null | undefin
           const joined = Buffer.concat(validParts.map((part) => Buffer.from(part.base64, "base64")));
           if (!joined.length) throw new Error("Survibe TTS returned an empty audio track.");
           return {
+            mimeType: mime,
             arrayBuffer: async () => joined.buffer.slice(joined.byteOffset, joined.byteOffset + joined.byteLength),
           };
         },
