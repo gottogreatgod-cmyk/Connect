@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import {
   executeSurvibeGatewayCommand,
+  getSurvibeAuthorization,
+  scopeKeyForAuthorization,
   SurvibeGatewayError,
 } from "../src/lib/survibe-gateway";
 import { createSurvibeClient } from "../src/lib/survibe-sdk";
@@ -25,6 +27,33 @@ describe("Connect Survibe gateway", () => {
     await expect(executeSurvibeGatewayCommand(
       "connect.ai.chat", "Test chat", { messages: [{ role: "user", content: "hello" }] }, null,
     )).rejects.toMatchObject({ status: 401 });
+  });
+
+  test("resolves same-origin HttpOnly session cookie into the caller bearer", () => {
+    const request = new Request("https://connect.example.test/api/ai/chat", {
+      headers: { cookie: "theme=dark; survibe_access_token=verified.jwt.token; locale=en" },
+    });
+    const authorization = getSurvibeAuthorization(request);
+    expect(authorization).toBe("Bearer verified.jwt.token");
+    expect(scopeKeyForAuthorization(authorization)).toHaveLength(40);
+
+    const encoded = new Request("https://connect.example.test/api/ai/chat", {
+      headers: { cookie: "survibe_access_token=opaque%2Etoken" },
+    });
+    expect(getSurvibeAuthorization(encoded)).toBe("Bearer opaque.token");
+
+    const absent = new Request("https://connect.example.test/api/ai/chat", {
+      headers: { cookie: "theme=dark" },
+    });
+    expect(getSurvibeAuthorization(absent)).toBeNull();
+
+    const explicit = new Request("https://connect.example.test/api/ai/chat", {
+      headers: {
+        authorization: "Bearer header-token",
+        cookie: "survibe_access_token=cookie-token",
+      },
+    });
+    expect(getSurvibeAuthorization(explicit)).toBe("Bearer header-token");
   });
 
   test("rejects URL overrides and unallowlisted command ids before network access", async () => {
