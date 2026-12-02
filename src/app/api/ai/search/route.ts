@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import SurvibeGateway from "@/lib/survibe-sdk";
-import { SurvibeGatewayError } from "@/lib/survibe-gateway";
+import { getSurvibeAuthorization, SurvibeGatewayError } from "@/lib/survibe-gateway";
 
 /**
  * POST /api/ai/search — the Web Search skill, synchronous.
@@ -29,7 +29,7 @@ export async function POST(req: Request) {
     }
     const count = typeof num === "number" ? Math.min(12, Math.max(3, Math.round(num))) : 8;
 
-    const zai = await SurvibeGateway.create(req.headers.get("authorization"));
+    const zai = await SurvibeGateway.create(getSurvibeAuthorization(req));
 
     if (engine === "image") {
       const res = await zai.images.search.create({ query: clean, count });
