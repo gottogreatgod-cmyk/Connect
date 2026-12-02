@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server'
 import { getZAI } from '@/lib/sdk'
-import { scopeKeyForAuthorization, SurvibeGatewayError } from '@/lib/survibe-gateway'
+import { getSurvibeAuthorization, scopeKeyForAuthorization, SurvibeGatewayError } from '@/lib/survibe-gateway'
 import {
   createPipelineJob,
   failJob,
@@ -19,8 +19,8 @@ const TIMEOUT_MS = 7 * 60 * 1000
 /** Video generation is a long async task — job pattern with background polling. */
 export async function POST(request: Request) {
   try {
-    const scopeKey = scopeKeyForAuthorization(request.headers.get('authorization'))
-    const authorization = request.headers.get('authorization')
+    const scopeKey = scopeKeyForAuthorization(getSurvibeAuthorization(request))
+    const authorization = getSurvibeAuthorization(request)
     const body = (await request.json()) as { prompt?: string }
     const prompt = typeof body.prompt === 'string' ? body.prompt.trim() : ''
 
@@ -97,7 +97,7 @@ export async function POST(request: Request) {
 
 export async function GET(request: Request) {
   let scopeKey: string
-  try { scopeKey = scopeKeyForAuthorization(request.headers.get('authorization')) }
+  try { scopeKey = scopeKeyForAuthorization(getSurvibeAuthorization(request)) }
   catch (error) { return NextResponse.json({ error: error instanceof Error ? error.message : 'Unauthorized.' }, { status: 401 }) }
   const jobId = new URL(request.url).searchParams.get('jobId')
   if (!jobId) {
