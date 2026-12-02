@@ -206,8 +206,10 @@ export interface PollState {
 
 export interface JobView {
   jobId: string;
-  status: "pending" | "done" | "error";
+  status: "pending" | "done" | "error" | "approval_required";
   stage?: string;
+  approvalRequired?: boolean;
+  approvalId?: string;
   result?: { image?: string; video?: string; size?: string };
   error?: string;
   elapsedMs: number;
@@ -242,6 +244,16 @@ export function pollJob(
         misses = 0;
         if (job.status === "done") {
           onUpdate({ status: "done", stage: job.stage, result: job.result, elapsed: Date.now() - started });
+          resolve();
+          return;
+        }
+        if (job.status === "approval_required" || job.approvalRequired) {
+          const approval = job.approvalId ? ` Approval ID: ${job.approvalId}.` : "";
+          onUpdate({
+            status: "error",
+            error: (job.error ?? "Survibe approval is required before this render can start.") + approval,
+            elapsed: Date.now() - started,
+          });
           resolve();
           return;
         }
