@@ -173,7 +173,7 @@ export async function speak(
       // pitch shift is cosmetic — if the buffer surprises us, return it as-is
     }
   }
-  return { buffer, mimeType: "audio/wav" }
+  return { buffer, mimeType: response.mimeType || "audio/wav" }
 }
 
 // ── Image generation ───────────────────────────────────────────────────────
