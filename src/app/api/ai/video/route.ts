@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
-import ZAI from "z-ai-web-dev-sdk";
+import SurvibeGateway from "@/lib/survibe-sdk";
+import { SurvibeGatewayError } from "@/lib/survibe-gateway";
 import { createJob, failJob, finishJob, getJob, jobView, setStage } from "@/lib/ai-jobs";
 
 /**
@@ -44,7 +45,7 @@ export async function POST(req: Request) {
 
     void (async () => {
       try {
-        const zai = await ZAI.create();
+        const zai = await SurvibeGateway.create(req.headers.get("authorization"));
         setStage(job.id, "queued");
 
         const created = await zai.video.generations.create({
