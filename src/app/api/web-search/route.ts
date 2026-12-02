@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server'
 import { getZAI } from "@/lib/sdk"
-import { SurvibeGatewayError } from "@/lib/survibe-gateway"
+import { getSurvibeAuthorization, SurvibeGatewayError } from "@/lib/survibe-gateway"
 
 export const dynamic = 'force-dynamic'
 
@@ -15,7 +15,7 @@ export async function POST(request: Request) {
 
     const num = typeof body.num === 'number' && body.num >= 1 && body.num <= 10 ? Math.floor(body.num) : 5
 
-    const zai = await getZAI(request.headers.get("authorization"))
+    const zai = await getZAI(getSurvibeAuthorization(request))
     const results = await zai.functions.invoke('web_search', { query, num })
 
     return NextResponse.json({
