@@ -192,4 +192,5 @@ export async function createSurvibeClient(authorization: string | null | undefin
   };
 }
 
-export default { create: createSurvibeClient };
+const SurvibeGateway = { create: createSurvibeClient };
+export default SurvibeGateway;
