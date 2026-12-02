@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server"
 import { db } from "@/lib/db"
-import { scopeKeyForAuthorization } from "@/lib/survibe-gateway"
+import { getSurvibeAuthorization, scopeKeyForAuthorization } from "@/lib/survibe-gateway"
 import { listMediaIdsForScope } from "@/lib/media/scope"
 
 export const dynamic = "force-dynamic"
@@ -8,7 +8,7 @@ export const dynamic = "force-dynamic"
 /** GET ?kind=image|audio|video&take=8 → recent generated media. */
 export async function GET(req: NextRequest) {
   let scopeKey: string
-  try { scopeKey = scopeKeyForAuthorization(req.headers.get("authorization")) }
+  try { scopeKey = scopeKeyForAuthorization(getSurvibeAuthorization(req)) }
   catch (error) { return NextResponse.json({ error: error instanceof Error ? error.message : "Unauthorized." }, { status: 401 }) }
   const kind = req.nextUrl.searchParams.get("kind")
   const take = Math.min(24, Math.max(1, Number(req.nextUrl.searchParams.get("take") ?? 8)))
