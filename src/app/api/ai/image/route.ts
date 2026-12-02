@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import SurvibeGateway from "@/lib/survibe-sdk";
-import { SurvibeGatewayError } from "@/lib/survibe-gateway";
+import { SurvibeGatewayError, scopeKeyForAuthorization } from "@/lib/survibe-gateway";
 import { createJob, failJob, finishJob, getJob, jobView } from "@/lib/ai-jobs";
 
 /**
@@ -22,6 +22,7 @@ const SIZES = new Set(["1024x1024", "768x1344", "864x1152", "1344x768", "1152x86
 
 export async function POST(req: Request) {
   try {
+    const scopeKey = scopeKeyForAuthorization(req.headers.get("authorization"));
     const { prompt, size } = (await req.json()) as { prompt?: string; size?: string };
 
     const clean = typeof prompt === "string" ? prompt.trim().slice(0, 1200) : "";
@@ -30,7 +31,7 @@ export async function POST(req: Request) {
     }
     const picked = typeof size === "string" && SIZES.has(size) ? size : "1024x1024";
 
-    const job = createJob("image");
+    const job = createJob("image", scopeKey);
 
     /* fire-and-forget: the render runs while the client polls */
     void (async () => {
@@ -49,14 +50,17 @@ export async function POST(req: Request) {
     return NextResponse.json({ jobId: job.id }, { status: 202 });
   } catch (error) {
     console.error("[ai/image] error:", error);
-    return NextResponse.json({ error: "Could not start the image job." }, { status: 500 });
+    return NextResponse.json({ error: error instanceof Error ? error.message : "Could not start the image job." }, { status: error instanceof SurvibeGatewayError ? error.status : 503 });
   }
 }
 
 export async function GET(req: Request) {
   const jobId = new URL(req.url).searchParams.get("jobId");
   if (!jobId) return NextResponse.json({ error: "jobId required" }, { status: 400 });
-  const job = getJob(jobId);
+  let scopeKey: string;
+  try { scopeKey = scopeKeyForAuthorization(req.headers.get("authorization")); }
+  catch (error) { return NextResponse.json({ error: error instanceof Error ? error.message : "Unauthorized." }, { status: 401 }); }
+  const job = getJob(jobId, scopeKey);
   if (!job) return NextResponse.json({ status: "error", error: "Unknown or expired job." });
   return NextResponse.json(jobView(job));
 }
