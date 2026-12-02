@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server"
 import { db } from "@/lib/db"
 import { startVideo, type VideoQuality } from "@/lib/media/sdk"
-import { scopeKeyForAuthorization, SurvibeGatewayError } from "@/lib/survibe-gateway"
+import { getSurvibeAuthorization, scopeKeyForAuthorization, SurvibeGatewayError } from "@/lib/survibe-gateway"
 import { bindMediaToScope, bindMediaVideoProvider } from "@/lib/media/scope"
 
 export const maxDuration = 120
@@ -11,7 +11,7 @@ export const dynamic = "force-dynamic"
 export async function POST(req: NextRequest) {
   const body = await req.json().catch(() => null)
   let scopeKey: string
-  try { scopeKey = scopeKeyForAuthorization(req.headers.get("authorization")) }
+  try { scopeKey = scopeKeyForAuthorization(getSurvibeAuthorization(req)) }
   catch (error) { return NextResponse.json({ error: error instanceof Error ? error.message : "Unauthorized." }, { status: 401 }) }
   const prompt = typeof body?.prompt === "string" ? body.prompt : ""
   const quality: VideoQuality = body?.quality === "quality" ? "quality" : "speed"
@@ -21,7 +21,7 @@ export async function POST(req: NextRequest) {
   }
 
   try {
-    const task = await startVideo(prompt, quality, true, req.headers.get("authorization"))
+    const task = await startVideo(prompt, quality, true, getSurvibeAuthorization(req))
     const row = await db.media.create({
       data: {
         kind: "video",
