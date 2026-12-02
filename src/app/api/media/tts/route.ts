@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server"
 import { db } from "@/lib/db"
 import { findCharacter, speak, type VoiceId } from "@/lib/media/sdk"
-import { scopeKeyForAuthorization, SurvibeGatewayError } from "@/lib/survibe-gateway"
+import { getSurvibeAuthorization, scopeKeyForAuthorization, SurvibeGatewayError } from "@/lib/survibe-gateway"
 import { bindMediaToScope } from "@/lib/media/scope"
 
 export const maxDuration = 120
@@ -18,7 +18,7 @@ const VALID_VOICES = new Set(["tongtong", "chuichui", "xiaochen", "jam", "kazi",
  */
 export async function POST(req: NextRequest) {
   let scopeKey: string
-  try { scopeKey = scopeKeyForAuthorization(req.headers.get("authorization")) }
+  try { scopeKey = scopeKeyForAuthorization(getSurvibeAuthorization(req)) }
   catch (error) { return NextResponse.json({ error: error instanceof Error ? error.message : "Unauthorized." }, { status: 401 }) }
   const body = await req.json().catch(() => null)
   const text = typeof body?.text === "string" ? body.text : ""
@@ -45,7 +45,7 @@ export async function POST(req: NextRequest) {
   }
 
   try {
-    const { buffer, mimeType } = await speak(text, voice, speed, semitones, req.headers.get("authorization"))
+    const { buffer, mimeType } = await speak(text, voice, speed, semitones, getSurvibeAuthorization(req))
 
     let mediaId: string | null = null
     if (save) {
