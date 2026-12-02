@@ -21,5 +21,7 @@ jobs:
           bun-version: latest
       - name: Install locked dependencies
         run: bun install --frozen-lockfile
+      - name: Reject direct provider SDKs outside Survibe
+        run: bun run check:survibe-gateway
       - name: Test Survibe command gateway boundary
         run: bun run test:survibe-gateway
