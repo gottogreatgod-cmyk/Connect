@@ -20,7 +20,7 @@ SURVIBE_GATEWAY_URL=https://<your-survibe-origin>
 
 The value must be an HTTPS origin without a path, query, fragment, username or password. HTTP is accepted only for localhost during non-production development.
 
-The bearer received by the Connect API must be verifiable by the configured Survibe host. Do not copy a provider API key into Connect environment variables. Provider profiles and provider credentials belong in Survibe's HostPort-backed provider vault.
+The bearer received by the Connect API must be verifiable by the configured Survibe host. Routes accept either an explicit `Authorization: Bearer …` header or the same-origin `survibe_access_token` cookie. For browser use, the Survibe sign-in/session issuer must set that cookie as `HttpOnly; Secure; SameSite=Lax; Path=/` (and rotate/expire it according to the Survibe session policy). Connect only reads the cookie server-side and forwards its value as the bearer; JavaScript cannot read it. This repository branch does not yet include a sign-in issuer or a Connect-to-Survibe account-linking screen, so that deployment integration remains required. Do not accept a token from request JSON or place it in localStorage/sessionStorage. Do not copy a provider API key into Connect environment variables. Provider profiles and provider credentials belong in Survibe's HostPort-backed provider vault.
 
 ## Command allow-list
 
@@ -42,7 +42,7 @@ The compatibility facade in `src/lib/survibe-sdk.ts` maps historic Connect SDK c
 ## MCP, agent and Copilot routing
 
 - REST AI/media endpoints call the compatibility facade and retain the existing Connect response shapes.
-- The Growth OS agent loop creates a request-scoped Survibe client and forwards the original bearer.
+- The Growth OS agent loop and legacy `/api/orchestrator` pipeline create request-scoped Survibe clients and forward the original bearer. The legacy page-analyze tool uses Survibe's page-reader command rather than performing its own URL fetch.
 - Copilot planner, reader, search and image actions use the same request-scoped Survibe client. Copilot job IDs are partitioned by a SHA-256 digest of the caller bearer; the bearer itself is not stored.
 - MCP tool calls forward the MCP request's Authorization header into every internal REST route call. The MCP CORS contract explicitly permits Authorization.
 - Image and video job polling also uses the bearer digest as its scope key. A job ID alone cannot read another caller's result.
