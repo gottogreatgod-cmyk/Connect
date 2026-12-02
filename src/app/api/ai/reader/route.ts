@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import SurvibeGateway from "@/lib/survibe-sdk";
-import { SurvibeGatewayError } from "@/lib/survibe-gateway";
+import { getSurvibeAuthorization, SurvibeGatewayError } from "@/lib/survibe-gateway";
 
 /**
  * POST /api/ai/reader — the Page Reader skill.
@@ -55,7 +55,7 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: "That does not look like a valid URL." }, { status: 400 });
     }
 
-    const zai = await SurvibeGateway.create(req.headers.get("authorization"));
+    const zai = await SurvibeGateway.create(getSurvibeAuthorization(req));
     const page = await zai.functions.invoke("page_reader", { url: parsed.toString() });
 
     const title = page?.data?.title ?? parsed.hostname;
