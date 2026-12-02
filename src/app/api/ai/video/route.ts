@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import SurvibeGateway from "@/lib/survibe-sdk";
-import { SurvibeGatewayError, scopeKeyForAuthorization } from "@/lib/survibe-gateway";
+import { getSurvibeAuthorization, SurvibeGatewayError, scopeKeyForAuthorization } from "@/lib/survibe-gateway";
 import { createJob, failJob, finishJob, getJob, jobView, requireJobApproval, setStage } from "@/lib/ai-jobs";
 
 /**
@@ -29,7 +29,7 @@ const POLL_INTERVAL_MS = 6000;
 
 export async function POST(req: Request) {
   try {
-    const scopeKey = scopeKeyForAuthorization(req.headers.get("authorization"));
+    const scopeKey = scopeKeyForAuthorization(getSurvibeAuthorization(req));
     const { prompt, quality, with_audio, duration } = (await req.json()) as {
       prompt?: string;
       quality?: string;
@@ -46,7 +46,7 @@ export async function POST(req: Request) {
 
     void (async () => {
       try {
-        const zai = await SurvibeGateway.create(req.headers.get("authorization"));
+        const zai = await SurvibeGateway.create(getSurvibeAuthorization(req));
         setStage(job.id, "queued");
 
         const created = await zai.video.generations.create({
@@ -106,7 +106,7 @@ export async function GET(req: Request) {
   const jobId = new URL(req.url).searchParams.get("jobId");
   if (!jobId) return NextResponse.json({ error: "jobId required" }, { status: 400 });
   let scopeKey: string;
-  try { scopeKey = scopeKeyForAuthorization(req.headers.get("authorization")); }
+  try { scopeKey = scopeKeyForAuthorization(getSurvibeAuthorization(req)); }
   catch (error) { return NextResponse.json({ error: error instanceof Error ? error.message : "Unauthorized." }, { status: 401 }); }
   const job = getJob(jobId, scopeKey);
   if (!job) return NextResponse.json({ status: "error", error: "Unknown or expired job." });
