@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server"
 import { db } from "@/lib/db"
 import { pollVideo } from "@/lib/media/sdk"
-import { scopeKeyForAuthorization, SurvibeGatewayError } from "@/lib/survibe-gateway"
+import { getSurvibeAuthorization, scopeKeyForAuthorization, SurvibeGatewayError } from "@/lib/survibe-gateway"
 import { getMediaVideoProvider, mediaBelongsToScope } from "@/lib/media/scope"
 
 export const maxDuration = 60
@@ -14,7 +14,7 @@ export const dynamic = "force-dynamic"
  */
 export async function GET(req: NextRequest) {
   let scopeKey: string
-  try { scopeKey = scopeKeyForAuthorization(req.headers.get("authorization")) }
+  try { scopeKey = scopeKeyForAuthorization(getSurvibeAuthorization(req)) }
   catch (error) {
     return NextResponse.json({ error: error instanceof Error ? error.message : "Unauthorized." }, { status: 401 })
   }
@@ -27,7 +27,7 @@ export async function GET(req: NextRequest) {
       return NextResponse.json({ error: "Unknown video task." }, { status: 404 })
     }
     const providerId = await getMediaVideoProvider(existing.id)
-    const result = await pollVideo(taskId, req.headers.get("authorization"), providerId)
+    const result = await pollVideo(taskId, getSurvibeAuthorization(req), providerId)
     if (result.status === "SUCCESS" && result.url) {
       if (existing.status !== "done" || existing.url !== result.url) {
         await db.media.update({
