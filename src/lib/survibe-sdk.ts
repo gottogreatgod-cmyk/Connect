@@ -36,7 +36,7 @@ export interface SurvibeSdkClient {
     search: { create(input: JsonRecord): Promise<JsonRecord> };
   };
   video: { generations: { create(input: JsonRecord): Promise<JsonRecord> } };
-  async: { result: { query(taskId: string): Promise<JsonRecord> } };
+  async: { result: { query(taskId: string, providerId?: string): Promise<JsonRecord> } };
   audio: {
     tts: { create(input: JsonRecord): Promise<{ arrayBuffer(): Promise<ArrayBuffer> }> };
     asr: { create(input: JsonRecord): Promise<JsonRecord> };
@@ -135,16 +135,17 @@ export async function createSurvibeClient(authorization: string | null | undefin
             ...(typeof input.duration === "number" ? { duration: input.duration } : {}),
           });
           const jobId = text(output.jobId);
-          if (jobId) videoProviders.set(jobId, text(output.providerId) || "primary");
-          return { id: jobId, status: text(output.status) || "queued" };
+          const providerId = text(output.providerId) || "primary";
+          if (jobId) videoProviders.set(jobId, providerId);
+          return { id: jobId, status: text(output.status) || "queued", providerId };
         },
       },
     },
     async: {
       result: {
-        async query(taskId) {
+        async query(taskId, requestedProviderId) {
           const output = await run("connect.ai.video.poll", "Poll an existing Survibe-governed Connect video job.", {
-            jobId: taskId, providerId: videoProviders.get(taskId) || "primary",
+            jobId: taskId, providerId: videoProviders.get(taskId) || requestedProviderId || "primary",
           });
           const status = text(output.status);
           return {
