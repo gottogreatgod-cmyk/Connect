@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server'
 import { getZAI } from "@/lib/sdk"
-import { SurvibeGatewayError } from "@/lib/survibe-gateway"
+import { getSurvibeAuthorization, SurvibeGatewayError } from "@/lib/survibe-gateway"
 
 export const dynamic = 'force-dynamic'
 
@@ -17,7 +17,7 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: 'The image is too large (max ~6MB).' }, { status: 413 })
     }
 
-    const zai = await getZAI(request.headers.get("authorization"))
+    const zai = await getZAI(getSurvibeAuthorization(request))
     const response = await zai.chat.completions.createVision({
       model: 'glm-4.5v',
       messages: [
