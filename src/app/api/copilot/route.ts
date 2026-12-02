@@ -1,10 +1,11 @@
 import { NextResponse } from 'next/server'
 import { getZAI } from '@/lib/sdk'
+import { scopeKeyForAuthorization } from '@/lib/survibe-gateway'
 import {
   createPipelineJob,
   failJob,
   finishJob,
-  getPipelineJob,
+  getPipelineJobForScope,
   updateStep,
   type PipelineStep,
 } from '@/lib/jobs'
@@ -117,8 +118,8 @@ interface BuildBody {
   vlmDescription?: string
 }
 
-async function runBuildJob(jobId: string, body: BuildBody) {
-  const job = getPipelineJob(jobId)
+async function runBuildJob(jobId: string, body: BuildBody, authorization: string | null) {
+  const job = getPipelineJobForScope(jobId, scopeKey)
   if (!job) return
   const brief = (body.brief ?? '').trim().slice(0, 1500)
 
@@ -129,7 +130,7 @@ async function runBuildJob(jobId: string, body: BuildBody) {
     if (readerIndex >= 0 && body.url) {
       updateStep(jobId, readerIndex, { status: 'running' })
       try {
-        const zai = await getZAI()
+        const zai = await getZAI(authorization)
         const read = await zai.functions.invoke('page_reader', { url: body.url })
         if (read?.data?.html) {
           siteContext = `EXISTING WEBSITE CONTENT (${body.url}, title: ${read.data.title ?? ''}):\n${htmlToText(read.data.html)}`
@@ -150,7 +151,7 @@ async function runBuildJob(jobId: string, body: BuildBody) {
     if (searchIndex >= 0 && body.research) {
       updateStep(jobId, searchIndex, { status: 'running' })
       try {
-        const zai = await getZAI()
+        const zai = await getZAI(authorization)
         // Search engines reject long natural briefs — use the first clean sentence
         const searchQuery = brief.split(/[.—\n;]/)[0].trim().slice(0, 80)
         const results = await zai.functions.invoke('web_search', {
@@ -200,7 +201,7 @@ Respond with STRICT JSON only — no markdown fences, no commentary. Shape:
 
     const userPrompt = `CATALOG:\n${JSON.stringify(buildCatalogForPrompt())}\n\nBRIEF:\n${brief}${context ? `\n\nCONTEXT:\n${context}` : ''}`
 
-    const zai = await getZAI()
+    const zai = await getZAI(authorization)
     let plan: Plan | undefined
     let lastError: unknown
     for (let attempt = 0; attempt < 2 && !plan; attempt++) {
@@ -347,12 +348,12 @@ Respond with STRICT JSON only — no markdown fences, no commentary. Shape:
 
 /* ------------------------------ Rewrite mode ------------------------------ */
 
-async function rewriteProps(instance: ModuleInstance): Promise<Record<string, unknown>> {
+async function rewriteProps(instance: ModuleInstance, authorization: string | null): Promise<Record<string, unknown>> {
   const definition = getCatalogModule(instance.moduleId)
   const variant = getCatalogVariant(instance.moduleId, instance.variantId)
   if (!definition || !variant) throw new Error('Unknown module.')
 
-  const zai = await getZAI()
+  const zai = await getZAI(authorization)
   const systemPrompt = `You improve the copy of one website module. You receive the module name, its design path, and its current props as JSON.
 
 Return STRICT JSON only — no markdown, no commentary — shaped exactly: { "props": { … } }
@@ -389,6 +390,8 @@ Rules:
 
 export async function POST(request: Request) {
   try {
+    const scopeKey = scopeKeyForAuthorization(request.headers.get('authorization'));
+    const authorization = request.headers.get('authorization');
     const body = (await request.json()) as BuildBody & {
       mode?: 'build' | 'rewrite'
       instance?: ModuleInstance
@@ -398,7 +401,7 @@ export async function POST(request: Request) {
       if (!body.instance?.moduleId) {
         return NextResponse.json({ error: 'An instance is required.' }, { status: 400 })
       }
-      const props = await rewriteProps(body.instance)
+      const props = await rewriteProps(body.instance, authorization)
       return NextResponse.json({ props })
     }
 
@@ -425,8 +428,8 @@ export async function POST(request: Request) {
       status: 'pending',
     })
 
-    const jobId = createPipelineJob(steps)
-    void runBuildJob(jobId, { ...body, brief })
+    const jobId = createPipelineJob(steps, scopeKey)
+    void runBuildJob(jobId, { ...body, brief }, authorization)
 
     return NextResponse.json({ jobId }, { status: 202 })
   } catch (error) {
@@ -439,6 +442,9 @@ export async function POST(request: Request) {
 }
 
 export async function GET(request: Request) {
+  let scopeKey: string
+  try { scopeKey = scopeKeyForAuthorization(request.headers.get('authorization')) }
+  catch (error) { return NextResponse.json({ error: error instanceof Error ? error.message : 'Unauthorized.' }, { status: 401 }) }
   const jobId = new URL(request.url).searchParams.get('jobId')
   if (!jobId) {
     return NextResponse.json({ error: 'A jobId is required.' }, { status: 400 })
