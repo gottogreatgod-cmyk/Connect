@@ -15,6 +15,8 @@ export type JobStatus = "pending" | "done" | "error"
 
 export interface AiJob<T = unknown> {
   id: string
+  /** Opaque SHA-256 partition of the caller's Survibe bearer; never the bearer itself. */
+  scopeKey: string
   kind: "image" | "video"
   status: JobStatus
   /** optional progress label the poll can surface ("rendering…") */
@@ -49,16 +51,17 @@ function ensureSweeper() {
   if (typeof sweeper.unref === "function") sweeper.unref()
 }
 
-export function createJob(kind: AiJob["kind"]): AiJob {
+export function createJob(kind: AiJob["kind"], scopeKey: string): AiJob {
   const id = crypto.randomUUID()
-  const job: AiJob = { id, kind, status: "pending", createdAt: Date.now() }
+  const job: AiJob = { id, kind, scopeKey, status: "pending", createdAt: Date.now() }
   jobs.set(id, job)
   ensureSweeper()
   return job
 }
 
-export function getJob(id: string): AiJob | undefined {
-  return jobs.get(id)
+export function getJob(id: string, scopeKey: string): AiJob | undefined {
+  const job = jobs.get(id)
+  return job && job.scopeKey === scopeKey ? job : undefined
 }
 
 export function setStage(id: string, stage: string) {
