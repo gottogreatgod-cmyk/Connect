@@ -111,7 +111,7 @@ export async function createSurvibeClient(authorization: string | null | undefin
       search: {
         async create(input) {
           const output = await run("connect.ai.search", "Find images through the Survibe-governed Connect image-search capability.", {
-            query: text(input.query), num: typeof input.count === "number" ? input.count : 4, engine: "image", providerId: "brave",
+            query: text(input.query), num: typeof input.count === "number" ? input.count : 4, engine: "image", providerId: process.env.SURVIBE_BRAVE_PROVIDER_ID?.trim() || "brave",
           });
           return {
             success: true,
