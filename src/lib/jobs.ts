@@ -10,6 +10,8 @@
 export type JobStatus = 'pending' | 'done' | 'error'
 
 export interface Job<T = unknown> {
+  /** Opaque SHA-256 partition of an authenticated Survibe bearer. */
+  scopeKey: string
   status: JobStatus
   result?: T
   error?: string
@@ -49,16 +51,23 @@ function pruneJobs() {
   }
 }
 
-export function createPipelineJob(steps: PipelineStep[]): string {
+export function createPipelineJob(steps: PipelineStep[], scopeKey: string): string {
   pruneJobs()
   const id = crypto.randomUUID()
-  jobs.set(id, { status: 'pending', steps, createdAt: Date.now() })
+  jobs.set(id, { status: 'pending', steps, scopeKey, createdAt: Date.now() })
   return id
 }
 
 export function getPipelineJob(id: string): PipelineJob | undefined {
   pruneJobs()
   return jobs.get(id)
+}
+
+/** Request-facing read: a job id alone is never sufficient to read another caller's output. */
+export function getPipelineJobForScope(id: string, scopeKey: string): PipelineJob | undefined {
+  pruneJobs()
+  const job = jobs.get(id)
+  return job && job.scopeKey === scopeKey ? job : undefined
 }
 
 export function updateStep(jobId: string, index: number, patch: Partial<PipelineStep>) {
