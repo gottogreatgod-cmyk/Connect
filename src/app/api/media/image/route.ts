@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server"
 import { db } from "@/lib/db"
 import { generateImage, IMAGE_SIZES, type ImageSize } from "@/lib/media/sdk"
-import { scopeKeyForAuthorization, SurvibeGatewayError } from "@/lib/survibe-gateway"
+import { getSurvibeAuthorization, scopeKeyForAuthorization, SurvibeGatewayError } from "@/lib/survibe-gateway"
 import { bindMediaToScope } from "@/lib/media/scope"
 
 export const maxDuration = 300
@@ -40,7 +40,7 @@ function sweep() {
 export async function POST(req: NextRequest) {
   const body = await req.json().catch(() => null)
   let scopeKey: string
-  try { scopeKey = scopeKeyForAuthorization(req.headers.get("authorization")) }
+  try { scopeKey = scopeKeyForAuthorization(getSurvibeAuthorization(req)) }
   catch (error) { return NextResponse.json({ error: error instanceof Error ? error.message : "Unauthorized." }, { status: 401 }) }
   const prompt = typeof body?.prompt === "string" ? body.prompt : ""
   const size = VALID_SIZES.has(body?.size) ? (body.size as ImageSize) : "1024x1024"
@@ -57,7 +57,7 @@ export async function POST(req: NextRequest) {
   // fire and forget — errors land on the job, never on the request
   void (async () => {
     try {
-      const { base64, mimeType } = await generateImage(prompt, size, req.headers.get("authorization"))
+      const { base64, mimeType } = await generateImage(prompt, size, getSurvibeAuthorization(req))
       const row = await db.media.create({
         data: {
           kind: "image",
@@ -88,7 +88,7 @@ export async function POST(req: NextRequest) {
 /** GET ?jobId= → { status, mediaUrl?, id?, error? } */
 export async function GET(req: NextRequest) {
   let scopeKey: string
-  try { scopeKey = scopeKeyForAuthorization(req.headers.get("authorization")) }
+  try { scopeKey = scopeKeyForAuthorization(getSurvibeAuthorization(req)) }
   catch (error) { return NextResponse.json({ error: error instanceof Error ? error.message : "Unauthorized." }, { status: 401 }) }
   const jobId = req.nextUrl.searchParams.get("jobId") ?? ""
   const job = jobs.get(jobId)
