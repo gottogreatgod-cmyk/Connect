@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { getSurvibeAuthorization } from "@/lib/survibe-gateway";
 import { ALL_SKILLS } from "@/engine/motion-skills";
 import { ALL_SOURCE_REPOS } from "@/engine/sources";
 import { POST as chatPost } from "@/app/api/ai/chat/route";
@@ -738,7 +739,7 @@ export async function POST(req: Request): Promise<NextResponse> {
         const name = typeof params.name === "string" ? params.name : "";
         const args = (params.arguments && typeof params.arguments === "object" ? params.arguments : {}) as Record<string, unknown>;
         if (!name) return rpcErr(msg.id, -32602, "Missing tool name.");
-        const result = await callTool(base, name, args, req.headers.get("authorization"));
+        const result = await callTool(base, name, args, getSurvibeAuthorization(req));
         return rpcOk(msg.id, result);
       }
       case "resources/list":
