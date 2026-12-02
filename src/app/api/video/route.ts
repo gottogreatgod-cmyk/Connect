@@ -1,10 +1,13 @@
 import { NextResponse } from 'next/server'
 import { getZAI } from '@/lib/sdk'
+import { scopeKeyForAuthorization, SurvibeGatewayError } from '@/lib/survibe-gateway'
 import {
   createPipelineJob,
   failJob,
   finishJob,
   getPipelineJob,
+  getPipelineJobForScope,
+  requirePipelineApproval,
   updateStep,
 } from '@/lib/jobs'
 
@@ -16,6 +19,8 @@ const TIMEOUT_MS = 7 * 60 * 1000
 /** Video generation is a long async task — job pattern with background polling. */
 export async function POST(request: Request) {
   try {
+    const scopeKey = scopeKeyForAuthorization(request.headers.get('authorization'))
+    const authorization = request.headers.get('authorization')
     const body = (await request.json()) as { prompt?: string }
     const prompt = typeof body.prompt === 'string' ? body.prompt.trim() : ''
 
@@ -28,12 +33,12 @@ export async function POST(request: Request) {
 
     const jobId = createPipelineJob([
       { skill: 'video', label: 'Generating your video', status: 'pending' },
-    ])
+    ], scopeKey)
 
     void (async () => {
       try {
         updateStep(jobId, 0, { status: 'running' })
-        const zai = await getZAI()
+        const zai = await getZAI(authorization)
 
         const created = await zai.video.generations.create({
           prompt,
@@ -71,6 +76,10 @@ export async function POST(request: Request) {
         }
       } catch (error) {
         console.error('[api/video job]', error)
+        if (error instanceof SurvibeGatewayError && error.approvalRequired) {
+          requirePipelineApproval(jobId, error.approvalId, error.message)
+          return
+        }
         updateStep(jobId, 0, { status: 'error' })
         failJob(jobId, error instanceof Error ? error.message : 'Video generation failed.')
       }
@@ -81,17 +90,20 @@ export async function POST(request: Request) {
     console.error('[api/video POST]', error)
     return NextResponse.json(
       { error: error instanceof Error ? error.message : 'Could not start generation.' },
-      { status: 500 },
+      { status: error instanceof SurvibeGatewayError ? error.status : 503 },
     )
   }
 }
 
 export async function GET(request: Request) {
+  let scopeKey: string
+  try { scopeKey = scopeKeyForAuthorization(request.headers.get('authorization')) }
+  catch (error) { return NextResponse.json({ error: error instanceof Error ? error.message : 'Unauthorized.' }, { status: 401 }) }
   const jobId = new URL(request.url).searchParams.get('jobId')
   if (!jobId) {
     return NextResponse.json({ error: 'A jobId is required.' }, { status: 400 })
   }
-  const job = getPipelineJob(jobId)
+  const job = getPipelineJobForScope(jobId, scopeKey)
   if (!job) {
     return NextResponse.json(
       { status: 'error', error: 'Job not found — it may have expired. Please generate again.' },
@@ -104,5 +116,7 @@ export async function GET(request: Request) {
     steps: job.steps,
     videoUrl: job.status === 'done' ? result?.videoUrl ?? null : null,
     error: job.error ?? null,
+    approvalRequired: job.status === 'approval_required',
+    approvalId: job.status === 'approval_required' ? job.approvalId : undefined,
   })
 }
