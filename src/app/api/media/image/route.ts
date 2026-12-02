@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from "next/server"
 import { db } from "@/lib/db"
 import { generateImage, IMAGE_SIZES, type ImageSize } from "@/lib/media/sdk"
+import { scopeKeyForAuthorization, SurvibeGatewayError } from "@/lib/survibe-gateway"
+import { bindMediaToScope } from "@/lib/media/scope"
 
 export const maxDuration = 300
 export const dynamic = "force-dynamic"
@@ -13,7 +15,9 @@ const VALID_SIZES = new Set<string>(IMAGE_SIZES.map((s) => s.id))
 
 interface ImageJob {
   id: string
-  status: "processing" | "done" | "failed"
+  status: "processing" | "done" | "failed" | "approval_required"
+  scopeKey: string
+  approvalId?: string
   mediaId?: string
   mediaUrl?: string
   error?: string
@@ -35,6 +39,9 @@ function sweep() {
 /** POST { prompt, size? } → { jobId } — generation runs in the background. */
 export async function POST(req: NextRequest) {
   const body = await req.json().catch(() => null)
+  let scopeKey: string
+  try { scopeKey = scopeKeyForAuthorization(req.headers.get("authorization")) }
+  catch (error) { return NextResponse.json({ error: error instanceof Error ? error.message : "Unauthorized." }, { status: 401 }) }
   const prompt = typeof body?.prompt === "string" ? body.prompt : ""
   const size = VALID_SIZES.has(body?.size) ? (body.size as ImageSize) : "1024x1024"
 
@@ -44,13 +51,13 @@ export async function POST(req: NextRequest) {
 
   sweep()
   const jobId = `img-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
-  const job: ImageJob = { id: jobId, status: "processing", createdAt: Date.now() }
+  const job: ImageJob = { id: jobId, status: "processing", scopeKey, createdAt: Date.now() }
   jobs.set(jobId, job)
 
   // fire and forget — errors land on the job, never on the request
   void (async () => {
     try {
-      const { base64, mimeType } = await generateImage(prompt, size)
+      const { base64, mimeType } = await generateImage(prompt, size, req.headers.get("authorization"))
       const row = await db.media.create({
         data: {
           kind: "image",
@@ -59,12 +66,18 @@ export async function POST(req: NextRequest) {
           mimeType,
         },
       })
+      await bindMediaToScope(row.id, scopeKey)
       job.mediaId = row.id
       job.mediaUrl = `/api/media/${row.id}?raw=1`
       job.status = "done"
     } catch (err) {
       job.error = err instanceof Error ? err.message : String(err)
-      job.status = "failed"
+      if (err instanceof SurvibeGatewayError && err.approvalRequired) {
+        job.status = "approval_required"
+        job.approvalId = err.approvalId
+      } else {
+        job.status = "failed"
+      }
       console.error("[media/image]", job.error)
     }
   })()
@@ -74,13 +87,19 @@ export async function POST(req: NextRequest) {
 
 /** GET ?jobId= → { status, mediaUrl?, id?, error? } */
 export async function GET(req: NextRequest) {
+  let scopeKey: string
+  try { scopeKey = scopeKeyForAuthorization(req.headers.get("authorization")) }
+  catch (error) { return NextResponse.json({ error: error instanceof Error ? error.message : "Unauthorized." }, { status: 401 }) }
   const jobId = req.nextUrl.searchParams.get("jobId") ?? ""
   const job = jobs.get(jobId)
+  if (job && job.scopeKey !== scopeKey) return NextResponse.json({ status: "failed", error: "Unknown image job." }, { status: 404 })
   if (!job) {
     return NextResponse.json({ status: "failed", error: "Unknown image job — it may have expired. Please retry." }, { status: 404 })
   }
   return NextResponse.json({
     status: job.status,
+    approvalRequired: job.status === "approval_required",
+    approvalId: job.status === "approval_required" ? job.approvalId : undefined,
     mediaUrl: job.mediaUrl ?? null,
     id: job.mediaId ?? null,
     error: job.error ?? null,
