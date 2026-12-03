@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
-import ZAI from "z-ai-web-dev-sdk";
+import SurvibeGateway from "@/lib/survibe-sdk";
+import { getSurvibeAuthorization, SurvibeGatewayError } from "@/lib/survibe-gateway";
 
 /**
  * POST /api/ai/asr — the Speech Recognition skill, synchronous.
@@ -26,14 +27,14 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: "Audio file too large (keep it under 30MB)." }, { status: 400 });
     }
 
-    const zai = await ZAI.create();
+    const zai = await SurvibeGateway.create(getSurvibeAuthorization(req));
     const response = await zai.audio.asr.create({ file_base64: clean });
     const text = typeof response?.text === "string" ? response.text.trim() : "";
 
     if (!text) {
       return NextResponse.json(
         { error: "No speech detected — try a clearer or slightly longer recording." },
-        { status: 200 },
+        { status: 422 },
       );
     }
 
@@ -42,7 +43,7 @@ export async function POST(req: Request) {
     console.error("[ai/asr] error:", error);
     return NextResponse.json(
       { error: error instanceof Error ? error.message : "Transcription failed." },
-      { status: 200 },
+      { status: error instanceof SurvibeGatewayError ? error.status : 503 },
     );
   }
 }

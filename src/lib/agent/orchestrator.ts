@@ -3,6 +3,7 @@
 // Every transition is streamed out so the interface can show the engine working.
 import { db } from "@/lib/db"
 import { chat, extractJson } from "@/lib/ai/llm"
+import { SurvibeGatewayError } from "@/lib/survibe-gateway"
 import type { ChatMessage as LlmMessage } from "@/lib/ai/llm"
 import {
   knowledgeAnswer,
@@ -42,6 +43,8 @@ interface RunInput {
   message: string
   conversationId?: string
   siteId?: string
+  /** Request-scoped bearer used by every Survibe command; never persisted. */
+  authorization?: string | null
 }
 
 type Emit = (event: StreamEvent) => void
@@ -154,11 +157,13 @@ export async function runAgent(input: RunInput, emit: Emit = () => {}): Promise<
         role: "user",
         content: `CURRENT SITE: ${site ? `"${site.name}" (v${site.version}) exists — edits are possible` : "none"}\n\nCONVERSATION:\n${historyText.join("\n") || "(new)"}\n\nMESSAGE TO CLASSIFY:\n${input.message}`,
       },
-    ])
+    ], {}, input.authorization)
     const parsed = extractJson<Classification>(raw)
     if (parsed?.intent) cls = parsed
-  } catch {
-    // keep fallback intent
+  } catch (error) {
+    // Do not turn Survibe authentication, policy, budget or approval outcomes into a fallback route.
+    if (error instanceof SurvibeGatewayError) throw error
+    // keep fallback intent for malformed model output
   }
   done(clsId, `${cls.intent} (${Math.round((cls.confidence ?? 0.5) * 100)}%) — ${cls.reasoning ?? ""}`.trim())
   emit({
@@ -240,12 +245,12 @@ export async function runAgent(input: RunInput, emit: Emit = () => {}): Promise<
         let genSeed: DesignSeed
         try {
           if (isEdit && site) {
-            const edit = await siteEdit(site.html, input.message, site.name, onProgress)
+            const edit = await siteEdit(site.html, input.message, site.name, onProgress, input.authorization)
             genName = edit.name
             genHtml = edit.html
             genSeed = site.designSeed ? safeParse<DesignSeed>(site.designSeed, {}) : {}
           } else {
-            const gen = await siteGenerate(input.message, historyText.slice(0, -1), onProgress)
+            const gen = await siteGenerate(input.message, historyText.slice(0, -1), onProgress, input.authorization)
             genName = gen.name
             genHtml = gen.html
             genSeed = gen.designSeed
@@ -345,7 +350,7 @@ export async function runAgent(input: RunInput, emit: Emit = () => {}): Promise<
 
         if (medium === "image") {
           const toolId = step("tool: media.image", "composing the image")
-          const { base64, mimeType } = await generateImage(mediaPrompt, "1024x1024")
+          const { base64, mimeType } = await generateImage(mediaPrompt, "1024x1024", input.authorization)
           const row = await db.media.create({
             data: {
               kind: "image",
@@ -363,7 +368,7 @@ export async function runAgent(input: RunInput, emit: Emit = () => {}): Promise<
         } else if (medium === "speech") {
           const toolId = step("tool: media.speak", "synthesizing the voice track")
           const text = mediaPrompt.slice(0, 1024)
-          const { buffer, mimeType } = await speak(text, "tongtong", 1.0)
+          const { buffer, mimeType } = await speak(text, "tongtong", 1.0, 0, input.authorization)
           const row = await db.media.create({
             data: {
               kind: "audio",
@@ -381,7 +386,7 @@ export async function runAgent(input: RunInput, emit: Emit = () => {}): Promise<
         } else {
           // video — async render, streamed with live progress
           const toolId = step("tool: media.video", "starting the render task")
-          const task = await startVideo(mediaPrompt, "speed", true)
+          const task = await startVideo(mediaPrompt, "speed", true, input.authorization)
           const row = await db.media.create({
             data: {
               kind: "video",
@@ -396,7 +401,7 @@ export async function runAgent(input: RunInput, emit: Emit = () => {}): Promise<
             timeoutMs: 230_000,
             intervalMs: 5_000,
             onTick: (ms) => patch(toolId, "active", `rendering — ${(ms / 1000).toFixed(0)}s elapsed`),
-          })
+          }, input.authorization, task.providerId)
 
           if (result.status === "SUCCESS" && result.url) {
             await db.media.update({
@@ -425,7 +430,7 @@ export async function runAgent(input: RunInput, emit: Emit = () => {}): Promise<
 
       case "analyze": {
         const toolId = step("tool: site.analyze", "fetching + reading reference")
-        const result = await siteAnalyze(input.message)
+        const result = await siteAnalyze(input.message, input.authorization)
         done(
           toolId,
           result.fetched ? `fetched ${result.url}` : result.url ? `fetch failed — inferred` : "from description",
@@ -437,7 +442,7 @@ export async function runAgent(input: RunInput, emit: Emit = () => {}): Promise<
       case "clarify": {
         const toolId = step("tool: clarify", "asking structured questions")
         clarify = (cls.clarify ?? []).slice(0, 3)
-        reply = await clarifyReply(clarify)
+        reply = await clarifyReply(clarify, input.authorization)
         done(toolId, `${clarify.length} questions`)
         break
       }
@@ -459,7 +464,7 @@ export async function runAgent(input: RunInput, emit: Emit = () => {}): Promise<
       case "question":
       default: {
         const toolId = step("tool: knowledge.answer", "system knowledge + context")
-        reply = await knowledgeAnswer(input.message, history.slice(0, -1) as LlmMessage[], memoryLines)
+        reply = await knowledgeAnswer(input.message, history.slice(0, -1) as LlmMessage[], memoryLines, input.authorization)
         done(toolId, "answered with system context")
         break
       }

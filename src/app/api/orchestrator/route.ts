@@ -9,12 +9,15 @@
 import { NextRequest } from "next/server"
 import { runAgent } from "@/lib/agent/orchestrator"
 import type { StreamEvent } from "@/lib/gos/types"
+import { getSurvibeAuthorization, scopeKeyForAuthorization } from "@/lib/survibe-gateway"
 
 export const dynamic = "force-dynamic"
 export const maxDuration = 300
 
 interface RunRecord {
   id: string
+  /** Opaque caller partition; the raw bearer is never persisted. */
+  scopeKey: string
   events: StreamEvent[]
   done: boolean
   startedAt: number
@@ -59,6 +62,12 @@ function json(payload: unknown, status = 200) {
 
 /** POST — start an agent run in the background. Returns { runId } immediately. */
 export async function POST(req: NextRequest) {
+  const authorization = getSurvibeAuthorization(req)
+  let scopeKey: string
+  try { scopeKey = scopeKeyForAuthorization(authorization) }
+  catch (error) {
+    return json({ error: error instanceof Error ? error.message : "Unauthorized." }, 401)
+  }
   const body = await req.json().catch(() => null)
   const message = typeof body?.message === "string" ? body.message.trim() : ""
   if (!message) return json({ error: "message is required" }, 400)
@@ -67,7 +76,7 @@ export async function POST(req: NextRequest) {
   const siteId = typeof body?.siteId === "string" ? body.siteId : undefined
 
   sweep()
-  const rec: RunRecord = { id: uid(), events: [], done: false, startedAt: Date.now() }
+  const rec: RunRecord = { id: uid(), scopeKey, events: [], done: false, startedAt: Date.now() }
   runs().set(rec.id, rec)
 
   // fire-and-forget: the loop keeps running in this process even if the
@@ -75,7 +84,7 @@ export async function POST(req: NextRequest) {
   // by runId and never loses an event (cursor-based replay)
   void (async () => {
     try {
-      await runAgent({ message, conversationId, siteId }, (ev) => {
+      await runAgent({ message, conversationId, siteId, authorization }, (ev) => {
         rec.events.push(ev)
       })
     } catch (err) {
@@ -93,6 +102,11 @@ export async function POST(req: NextRequest) {
 
 /** GET — poll a run: returns every event after `cursor`, plus the new cursor. */
 export async function GET(req: NextRequest) {
+  let scopeKey: string
+  try { scopeKey = scopeKeyForAuthorization(getSurvibeAuthorization(req)) }
+  catch (error) {
+    return json({ error: error instanceof Error ? error.message : "Unauthorized." }, 401)
+  }
   const url = new URL(req.url)
   const runId = url.searchParams.get("runId")
   const cursor = Number(url.searchParams.get("cursor") ?? "0") || 0
@@ -104,6 +118,9 @@ export async function GET(req: NextRequest) {
       { error: "run not found — it may have expired or the server reloaded; retry the message" },
       404,
     )
+  }
+  if (rec.scopeKey !== scopeKey) {
+    return json({ error: "run not found" }, 404)
   }
   const events = rec.events.slice(cursor)
   return json({ events, cursor: rec.events.length, done: rec.done })

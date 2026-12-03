@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
-import ZAI from "z-ai-web-dev-sdk";
+import SurvibeGateway from "@/lib/survibe-sdk";
+import { getSurvibeAuthorization, SurvibeGatewayError } from "@/lib/survibe-gateway";
 
 /**
  * POST /api/ai/vlm — the Vision skill (VLM), synchronous.
@@ -38,7 +39,7 @@ export async function POST(req: Request) {
         ? prompt.trim().slice(0, 2000)
         : "Describe this image in detail.";
 
-    const zai = await ZAI.create();
+    const zai = await SurvibeGateway.create(getSurvibeAuthorization(req));
     const response = await zai.chat.completions.createVision({
       model: "glm-4.6v",
       messages: [
@@ -60,7 +61,7 @@ export async function POST(req: Request) {
     console.error("[ai/vlm] error:", error);
     return NextResponse.json(
       { error: error instanceof Error ? error.message : "The vision service is briefly unavailable." },
-      { status: 200 },
+      { status: error instanceof SurvibeGatewayError ? error.status : 503 },
     );
   }
 }

@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
-import ZAI from "z-ai-web-dev-sdk";
+import SurvibeGateway from "@/lib/survibe-sdk";
+import { getSurvibeAuthorization, SurvibeGatewayError } from "@/lib/survibe-gateway";
 
 /**
  * POST /api/ai/chat — the LLM skill, synchronous.
@@ -34,7 +35,7 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: "No message provided." }, { status: 400 });
     }
 
-    const zai = await ZAI.create();
+    const zai = await SurvibeGateway.create(getSurvibeAuthorization(req));
     const seed =
       typeof system === "string" && system.trim().length > 0
         ? [{ role: "assistant" as const, content: system.slice(0, 4000) }]
@@ -52,7 +53,7 @@ export async function POST(req: Request) {
     console.error("[ai/chat] error:", error);
     return NextResponse.json(
       { error: error instanceof Error ? error.message : "The chat service is briefly unavailable." },
-      { status: 200 },
+      { status: error instanceof SurvibeGatewayError ? error.status : 503 },
     );
   }
 }

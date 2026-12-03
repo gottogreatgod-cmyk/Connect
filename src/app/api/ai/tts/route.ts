@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
-import ZAI from "z-ai-web-dev-sdk";
+import SurvibeGateway from "@/lib/survibe-sdk";
+import { getSurvibeAuthorization, SurvibeGatewayError } from "@/lib/survibe-gateway";
 
 /**
  * POST /api/ai/tts — the Text-to-Speech skill, synchronous.
@@ -62,7 +63,7 @@ export async function POST(req: Request) {
         : 1.0;
 
     const chunks = splitText(clean);
-    const zai = await ZAI.create();
+    const zai = await SurvibeGateway.create(getSurvibeAuthorization(req));
 
     const parts: string[] = [];
     for (const chunk of chunks) {
@@ -92,7 +93,7 @@ export async function POST(req: Request) {
     console.error("[ai/tts] error:", error);
     return NextResponse.json(
       { error: error instanceof Error ? error.message : "Speech synthesis failed." },
-      { status: 200 },
+      { status: error instanceof SurvibeGatewayError ? error.status : 503 },
     );
   }
 }

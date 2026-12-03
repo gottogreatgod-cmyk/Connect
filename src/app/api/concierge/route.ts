@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server'
-import ZAI from 'z-ai-web-dev-sdk'
+import { getSurvibeAuthorization } from "@/lib/survibe-gateway";
+import SurvibeGateway, { SurvibeGatewayError } from "@/lib/survibe-sdk"
 
 /**
  * The AI concierge — merged from the Template Factory. Three grounded
@@ -74,7 +75,7 @@ export async function POST(req: Request) {
       return NextResponse.json({ reply: 'Please describe your question and I will route it.' })
     }
 
-    const zai = await ZAI.create()
+    const zai = await SurvibeGateway.create(getSurvibeAuthorization(req))
     const completion = await zai.chat.completions.create({
       messages: [{ role: 'assistant', content: SYSTEM_PROMPTS[key] }, ...history],
       thinking: { type: 'disabled' },
@@ -86,6 +87,13 @@ export async function POST(req: Request) {
     return NextResponse.json({ reply })
   } catch (error) {
     console.error('[concierge] error:', error)
-    return NextResponse.json({ reply: FALLBACK[key] }, { status: 200 })
+    return NextResponse.json({
+      reply: FALLBACK[key],
+      ...(error instanceof SurvibeGatewayError ? {
+        error: error.message,
+        approvalRequired: error.approvalRequired,
+        ...(error.approvalId ? { approvalId: error.approvalId } : {}),
+      } : {}),
+    }, { status: error instanceof SurvibeGatewayError ? error.status : 200 })
   }
 }

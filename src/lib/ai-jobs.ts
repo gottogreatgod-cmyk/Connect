@@ -11,16 +11,19 @@
  * broker needed, and hot reloads simply start a fresh registry.
  */
 
-export type JobStatus = "pending" | "done" | "error"
+export type JobStatus = "pending" | "done" | "error" | "approval_required"
 
 export interface AiJob<T = unknown> {
   id: string
+  /** Opaque SHA-256 partition of the caller's Survibe bearer; never the bearer itself. */
+  scopeKey: string
   kind: "image" | "video"
   status: JobStatus
   /** optional progress label the poll can surface ("rendering…") */
   stage?: string
   result?: T
   error?: string
+  approvalId?: string
   createdAt: number
   doneAt?: number
 }
@@ -49,16 +52,17 @@ function ensureSweeper() {
   if (typeof sweeper.unref === "function") sweeper.unref()
 }
 
-export function createJob(kind: AiJob["kind"]): AiJob {
+export function createJob(kind: AiJob["kind"], scopeKey: string): AiJob {
   const id = crypto.randomUUID()
-  const job: AiJob = { id, kind, status: "pending", createdAt: Date.now() }
+  const job: AiJob = { id, kind, scopeKey, status: "pending", createdAt: Date.now() }
   jobs.set(id, job)
   ensureSweeper()
   return job
 }
 
-export function getJob(id: string): AiJob | undefined {
-  return jobs.get(id)
+export function getJob(id: string, scopeKey: string): AiJob | undefined {
+  const job = jobs.get(id)
+  return job && job.scopeKey === scopeKey ? job : undefined
 }
 
 export function setStage(id: string, stage: string) {
@@ -71,6 +75,15 @@ export function finishJob<T>(id: string, result: T) {
   if (!job) return
   job.status = "done"
   job.result = result
+  job.doneAt = Date.now()
+}
+
+export function requireJobApproval(id: string, approvalId: string | undefined, error: string) {
+  const job = jobs.get(id)
+  if (!job) return
+  job.status = "approval_required"
+  job.error = error
+  if (approvalId) job.approvalId = approvalId
   job.doneAt = Date.now()
 }
 
@@ -90,7 +103,9 @@ export function jobView(job: AiJob) {
     status: job.status,
     stage: job.stage,
     result: job.status === "done" ? job.result : undefined,
-    error: job.status === "error" ? job.error : undefined,
+    error: job.status === "error" || job.status === "approval_required" ? job.error : undefined,
+    approvalRequired: job.status === "approval_required",
+    approvalId: job.status === "approval_required" ? job.approvalId : undefined,
     elapsedMs: Date.now() - job.createdAt,
   }
 }

@@ -10,7 +10,9 @@
     "db:push": "prisma db push --accept-data-loss",
     "db:generate": "prisma generate",
     "db:migrate": "prisma migrate dev",
-    "db:reset": "prisma migrate reset"
+    "db:reset": "prisma migrate reset",
+    "test:survibe-gateway": "bun test tests/survibe-gateway.test.ts",
+    "check:survibe-gateway": "node scripts/check-survibe-gateway-boundary.mjs"
   },
   "dependencies": {
     "@dnd-kit/core": "^6.3.1",

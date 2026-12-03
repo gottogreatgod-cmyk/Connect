@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
-import ZAI from "z-ai-web-dev-sdk";
-import { createJob, failJob, finishJob, getJob, jobView, setStage } from "@/lib/ai-jobs";
+import SurvibeGateway from "@/lib/survibe-sdk";
+import { getSurvibeAuthorization, SurvibeGatewayError, scopeKeyForAuthorization } from "@/lib/survibe-gateway";
+import { createJob, failJob, finishJob, getJob, jobView, requireJobApproval, setStage } from "@/lib/ai-jobs";
 
 /**
  * The Video Generation skill — asynchronous JOB pattern with a NESTED
@@ -28,6 +29,7 @@ const POLL_INTERVAL_MS = 6000;
 
 export async function POST(req: Request) {
   try {
+    const scopeKey = scopeKeyForAuthorization(getSurvibeAuthorization(req));
     const { prompt, quality, with_audio, duration } = (await req.json()) as {
       prompt?: string;
       quality?: string;
@@ -40,11 +42,11 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: "Describe the video you want first." }, { status: 400 });
     }
 
-    const job = createJob("video");
+    const job = createJob("video", scopeKey);
 
     void (async () => {
       try {
-        const zai = await ZAI.create();
+        const zai = await SurvibeGateway.create(getSurvibeAuthorization(req));
         setStage(job.id, "queued");
 
         const created = await zai.video.generations.create({
@@ -85,6 +87,10 @@ export async function POST(req: Request) {
         }
       } catch (err) {
         console.error("[ai/video] job error:", err);
+        if (err instanceof SurvibeGatewayError && err.approvalRequired) {
+          requireJobApproval(job.id, err.approvalId, err.message);
+          return;
+        }
         failJob(job.id, err instanceof Error ? err.message : "Video generation failed.");
       }
     })();
@@ -92,14 +98,17 @@ export async function POST(req: Request) {
     return NextResponse.json({ jobId: job.id }, { status: 202 });
   } catch (error) {
     console.error("[ai/video] error:", error);
-    return NextResponse.json({ error: "Could not start the video job." }, { status: 500 });
+    return NextResponse.json({ error: error instanceof Error ? error.message : "Could not start the video job." }, { status: error instanceof SurvibeGatewayError ? error.status : 503 });
   }
 }
 
 export async function GET(req: Request) {
   const jobId = new URL(req.url).searchParams.get("jobId");
   if (!jobId) return NextResponse.json({ error: "jobId required" }, { status: 400 });
-  const job = getJob(jobId);
+  let scopeKey: string;
+  try { scopeKey = scopeKeyForAuthorization(getSurvibeAuthorization(req)); }
+  catch (error) { return NextResponse.json({ error: error instanceof Error ? error.message : "Unauthorized." }, { status: 401 }); }
+  const job = getJob(jobId, scopeKey);
   if (!job) return NextResponse.json({ status: "error", error: "Unknown or expired job." });
   return NextResponse.json(jobView(job));
 }

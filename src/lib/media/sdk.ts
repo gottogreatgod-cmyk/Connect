@@ -1,25 +1,21 @@
 // ─── Media layer: typed wrappers over the z-ai SDK media endpoints ───────
 // speech → text (ASR) · text → speech (TTS) · image generation · video generation
 // Backend only — never import from client components.
-import ZAI from "z-ai-web-dev-sdk"
+import { createSurvibeClient } from "@/lib/survibe-sdk"
 import { VOICE_CHARACTERS, findCharacter, type VoiceCharacter } from "@/lib/media/characters"
 
 export { VOICE_CHARACTERS, findCharacter }
 export type { VoiceCharacter }
 
-const g = globalThis as unknown as { __zaiMediaInstance: Awaited<ReturnType<typeof ZAI.create>> | undefined }
-
-export async function getClient() {
-  if (!g.__zaiMediaInstance) {
-    g.__zaiMediaInstance = await ZAI.create()
-  }
-  return g.__zaiMediaInstance
+/** Request-scoped provider client. Never cache another caller's bearer or provider session. */
+export async function getClient(authorization?: string | null) {
+  return createSurvibeClient(authorization)
 }
 
 // ── ASR: speech → text ─────────────────────────────────────────────────────
 
-export async function transcribe(audioBase64: string): Promise<string> {
-  const client = await getClient()
+export async function transcribe(audioBase64: string, authorization?: string | null): Promise<string> {
+  const client = await getClient(authorization)
   const response = await client.audio.asr.create({ file_base64: audioBase64 })
   const text = (response as { text?: string })?.text
   if (!text || text.trim().length === 0) {
@@ -136,6 +132,7 @@ export async function speak(
   voice: VoiceId = "tongtong",
   speed = 1.0,
   semitones = 0,
+  authorization?: string | null,
 ): Promise<{ buffer: Buffer; mimeType: string }> {
   const trimmed = text.trim()
   if (!trimmed) throw new Error("Nothing to speak — the text is empty")
@@ -154,7 +151,7 @@ export async function speak(
   if (r > rMax) r = rMax
   shift = 12 * Math.log2(r)
   const synthSpeed = pace / r // duration compensation: resampling by r restores pace
-  const client = await getClient()
+  const client = await getClient(authorization)
   const response = await client.audio.tts.create({
     input: trimmed,
     voice,
@@ -176,7 +173,7 @@ export async function speak(
       // pitch shift is cosmetic — if the buffer surprises us, return it as-is
     }
   }
-  return { buffer, mimeType: "audio/wav" }
+  return { buffer, mimeType: response.mimeType || "audio/wav" }
 }
 
 // ── Image generation ───────────────────────────────────────────────────────
@@ -196,10 +193,11 @@ export type ImageSize = (typeof IMAGE_SIZES)[number]["id"]
 export async function generateImage(
   prompt: string,
   size: ImageSize = "1024x1024",
+  authorization?: string | null,
 ): Promise<{ base64: string; mimeType: string }> {
   const trimmed = prompt.trim()
   if (!trimmed) throw new Error("Describe the image first — the prompt is empty")
-  const client = await getClient()
+  const client = await getClient(authorization)
   const response = await client.images.generations.create({ prompt: trimmed, size })
   const base64 = response.data?.[0]?.base64
   if (!base64) throw new Error("Image generation returned nothing — retry")
@@ -215,16 +213,18 @@ export type VideoQuality = "speed" | "quality"
 export interface VideoTask {
   taskId: string
   status: "PROCESSING" | "SUCCESS" | "FAIL"
+  providerId?: string
 }
 
 export async function startVideo(
   prompt: string,
   quality: VideoQuality = "speed",
   withAudio = true,
+  authorization?: string | null,
 ): Promise<VideoTask> {
   const trimmed = prompt.trim()
   if (!trimmed) throw new Error("Describe the scene first — the prompt is empty")
-  const client = await getClient()
+  const client = await getClient(authorization)
   const response = await client.video.generations.create({
     prompt: trimmed,
     quality,
@@ -232,7 +232,7 @@ export async function startVideo(
     watermark_enabled: false,
   })
   if (!response?.id) throw new Error("The render farm did not accept the task — retry")
-  return { taskId: response.id, status: response.task_status ?? "PROCESSING" }
+  return { taskId: response.id, status: response.task_status ?? "PROCESSING", providerId: typeof response.providerId === "string" ? response.providerId : undefined }
 }
 
 export interface VideoPollResult {
@@ -240,9 +240,9 @@ export interface VideoPollResult {
   url: string | null
 }
 
-export async function pollVideo(taskId: string): Promise<VideoPollResult> {
-  const client = await getClient()
-  const response = await client.async.result.query(taskId)
+export async function pollVideo(taskId: string, authorization?: string | null, providerId?: string): Promise<VideoPollResult> {
+  const client = await getClient(authorization)
+  const response = await client.async.result.query(taskId, providerId)
   const status = (response?.task_status ?? "PROCESSING") as VideoPollResult["status"]
   const url =
     response?.video_result?.[0]?.url ??
@@ -260,12 +260,14 @@ export async function pollVideo(taskId: string): Promise<VideoPollResult> {
 export async function awaitVideo(
   taskId: string,
   opts: { timeoutMs?: number; intervalMs?: number; onTick?: (elapsedMs: number) => void } = {},
+  authorization?: string | null,
+  providerId?: string,
 ): Promise<VideoPollResult> {
   const timeoutMs = opts.timeoutMs ?? 240_000
   const intervalMs = opts.intervalMs ?? 5_000
   const t0 = Date.now()
   for (;;) {
-    const result = await pollVideo(taskId)
+    const result = await pollVideo(taskId, authorization, providerId)
     if (result.status !== "PROCESSING") return result
     const elapsed = Date.now() - t0
     if (elapsed >= timeoutMs) return { status: "PROCESSING", url: null }

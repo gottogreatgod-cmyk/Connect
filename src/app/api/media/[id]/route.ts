@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from "next/server"
 import { db } from "@/lib/db"
+import { getSurvibeAuthorization, scopeKeyForAuthorization } from "@/lib/survibe-gateway"
+import { mediaBelongsToScope, releaseMediaScope } from "@/lib/media/scope"
 
 export const dynamic = "force-dynamic"
 
@@ -12,9 +14,12 @@ export async function GET(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> },
 ) {
+  let scopeKey: string
+  try { scopeKey = scopeKeyForAuthorization(getSurvibeAuthorization(req)) }
+  catch (error) { return NextResponse.json({ error: error instanceof Error ? error.message : "Unauthorized." }, { status: 401 }) }
   const { id } = await params
   const media = await db.media.findUnique({ where: { id } }).catch(() => null)
-  if (!media) {
+  if (!media || !(await mediaBelongsToScope(id, scopeKey))) {
     return NextResponse.json({ error: "not found" }, { status: 404 })
   }
 
@@ -23,7 +28,7 @@ export async function GET(
       if (!media.url) {
         return NextResponse.json({ error: "still rendering" }, { status: 425 })
       }
-      return NextResponse.redirect(media.url, 302)
+      return NextResponse.redirect(media.url, { status: 302, headers: { "Cache-Control": "private, no-store", "Vary": "Authorization" } })
     }
     if (!media.data) {
       return NextResponse.json({ error: "no payload" }, { status: 404 })
@@ -34,7 +39,8 @@ export async function GET(
       headers: {
         "Content-Type": media.mimeType,
         "Content-Length": String(buffer.length),
-        "Cache-Control": "public, max-age=31536000, immutable",
+        "Cache-Control": "private, no-store",
+        "Vary": "Authorization",
       },
     })
   }
@@ -49,17 +55,22 @@ export async function GET(
     pending: media.status === "rendering",
     conversationId: media.conversationId,
     createdAt: media.createdAt.toISOString(),
-  })
+  }, { headers: { "Cache-Control": "private, no-store", "Vary": "Authorization" } })
 }
 
 export async function DELETE(
-  _req: NextRequest,
+  req: NextRequest,
   { params }: { params: Promise<{ id: string }> },
 ) {
+  let scopeKey: string
+  try { scopeKey = scopeKeyForAuthorization(getSurvibeAuthorization(req)) }
+  catch (error) { return NextResponse.json({ error: error instanceof Error ? error.message : "Unauthorized." }, { status: 401 }) }
   const { id } = await params
   try {
+    if (!(await mediaBelongsToScope(id, scopeKey))) return NextResponse.json({ error: "not found" }, { status: 404 })
     await db.media.delete({ where: { id } })
-    return NextResponse.json({ ok: true })
+    await releaseMediaScope(id)
+    return NextResponse.json({ ok: true }, { headers: { "Cache-Control": "private, no-store", "Vary": "Authorization" } })
   } catch {
     return NextResponse.json({ error: "not found" }, { status: 404 })
   }

@@ -1,5 +1,7 @@
 // ─── Tool layer: small, typed, single-purpose tools the agent may call ───
 import { chat, chatStream, extractUrl } from "@/lib/ai/llm"
+import { createSurvibeClient } from "@/lib/survibe-sdk"
+import { SurvibeGatewayError } from "@/lib/survibe-gateway"
 import {
   ANALYZE_PROMPT,
   CLARIFY_PROMPT,
@@ -29,6 +31,7 @@ export async function siteGenerate(
   brief: string,
   history: string[],
   onProgress?: BuildProgress,
+  authorization?: string | null,
 ): Promise<GenerateResult> {
   const context =
     history.length > 0
@@ -43,7 +46,7 @@ export async function siteGenerate(
       role: "user",
       content: `Build the head stage for this brief:${context}\n\n## BRIEF\n${brief}`,
     },
-  ])) {
+  ], {}, authorization)) {
     stage1 += delta
     onProgress?.("design", delta)
   }
@@ -75,7 +78,7 @@ export async function siteGenerate(
       role: "user",
       content: `## DESIGN SEED\n${JSON.stringify(designSeed)}\n\n## THE CSS YOU MUST USE (classes are already defined — reuse them exactly)\n${css}\n\n## BRIEF\n${brief}\n\nProduce the complete <body> now.`,
     },
-  ])) {
+  ], {}, authorization)) {
     stage2 += delta
     onProgress?.("document", delta)
   }
@@ -115,6 +118,7 @@ export async function siteEdit(
   instruction: string,
   currentName: string,
   onProgress?: BuildProgress,
+  authorization?: string | null,
 ): Promise<EditResult> {
   let raw = ""
   for await (const delta of chatStream([
@@ -123,7 +127,7 @@ export async function siteEdit(
       role: "user",
       content: `## CURRENT SITE NAME\n${currentName}\n\n## CHANGE REQUEST\n${instruction}\n\n## CURRENT DOCUMENT\n${currentHtml}`,
     },
-  ])) {
+  ], {}, authorization)) {
     raw += delta
     onProgress?.("document", delta)
   }
@@ -161,29 +165,32 @@ export interface AnalyzeResult {
   url: string | null
 }
 
-export async function siteAnalyze(query: string): Promise<AnalyzeResult> {
+export async function siteAnalyze(query: string, authorization?: string | null): Promise<AnalyzeResult> {
   const url = extractUrl(query)
   let pageText = ""
   let fetched = false
 
   if (url) {
     try {
-      const res = await fetch(url, {
-        headers: { "user-agent": "Mozilla/5.0 (compatible; GrowthOS/1.0)" },
-        signal: AbortSignal.timeout(10000),
-      })
-      if (res.ok) {
-        const body = await res.text()
-        pageText = body
-          .replace(/<script[\s\S]*?<\/script>/gi, " ")
-          .replace(/<style[\s\S]*?<\/style>/gi, " ")
-          .replace(/<[^>]+>/g, " ")
-          .replace(/\s+/g, " ")
-          .trim()
-          .slice(0, 6000)
-        fetched = pageText.length > 100
-      }
-    } catch {
+      // Public-page retrieval is a Survibe capability, not a local fetch path.
+      const client = await createSurvibeClient(authorization)
+      const result = await client.functions.invoke("page_reader", { url })
+      const html = typeof result?.data?.html === "string" ? result.data.html : ""
+      pageText = html
+        .replace(/<script[\s\S]*?<\/script>/gi, " ")
+        .replace(/<style[\s\S]*?<\/style>/gi, " ")
+        .replace(/<[^>]+>/g, " ")
+        .replace(/&nbsp;/g, " ")
+        .replace(/&amp;/g, "&")
+        .replace(/&lt;/g, "<")
+        .replace(/&gt;/g, ">")
+        .replace(/\s+/g, " ")
+        .trim()
+        .slice(0, 6000)
+      fetched = pageText.length > 100
+    } catch (error) {
+      // Identity, policy and approval decisions are never downgraded to a fetch miss.
+      if (error instanceof SurvibeGatewayError) throw error
       fetched = false
     }
   }
@@ -191,23 +198,23 @@ export async function siteAnalyze(query: string): Promise<AnalyzeResult> {
   const reference = fetched
     ? `URL: ${url}\n\nFETCHED PAGE TEXT:\n${pageText}`
     : url
-      ? `URL: ${url} (could not fetch — analyze from the URL itself and general knowledge of the domain, and say the fetch failed)`
+      ? `URL: ${url} (page reader could not retrieve this source — analyze from the URL itself and identify that retrieval was unavailable)`
       : `USER-DESCRIBED REFERENCE:\n${query}`
 
   const analysis = await chat([
     { role: "assistant", content: ANALYZE_PROMPT },
     { role: "user", content: `Analyze this reference:\n\n${reference}` },
-  ])
+  ], {}, authorization)
 
   return { analysis, fetched, url }
 }
-
 // ── tool: knowledge.answer ───────────────────────────────────────────────
 
 export async function knowledgeAnswer(
   question: string,
   history: ChatMessage[],
   memories: string[],
+  authorization?: string | null,
 ): Promise<string> {
   const historyBlock =
     history.length > 0
@@ -226,12 +233,12 @@ export async function knowledgeAnswer(
       role: "user",
       content: `${memoryBlock}${historyBlock}\n## QUESTION\n${question}`,
     },
-  ])
+  ], {}, authorization)
 }
 
 // ── tool: clarify (structured questions) ─────────────────────────────────
 
-export async function clarifyReply(questions: string[]): Promise<string> {
+export async function clarifyReply(questions: string[], authorization?: string | null): Promise<string> {
   const list =
     questions.length > 0
       ? questions.join("\n")
@@ -239,7 +246,7 @@ export async function clarifyReply(questions: string[]): Promise<string> {
   return chat([
     { role: "assistant", content: CLARIFY_PROMPT },
     { role: "user", content: `User request to clarify around:\n${list}` },
-  ])
+  ], {}, authorization)
 }
 
 // ── helpers ──────────────────────────────────────────────────────────────

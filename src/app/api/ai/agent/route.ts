@@ -1,4 +1,5 @@
 import { runEngine } from "@/engine/agent-loop";
+import { getSurvibeAuthorization } from "@/lib/survibe-gateway";
 
 /**
  * POST /api/ai/agent — the Growth OS Engine, STREAMED.
@@ -69,6 +70,7 @@ export async function POST(req: Request) {
       brief: typeof ctx.brief === "string" ? ctx.brief : undefined,
     },
     hint: body.hint === "site" ? ("site" as const) : null,
+    authorization: getSurvibeAuthorization(req),
   };
 
   /* compatibility mode — the original single-shot JSON */

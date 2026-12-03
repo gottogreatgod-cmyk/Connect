@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from "next/server"
 import { db } from "@/lib/db"
 import { findCharacter, speak, type VoiceId } from "@/lib/media/sdk"
+import { getSurvibeAuthorization, scopeKeyForAuthorization, SurvibeGatewayError } from "@/lib/survibe-gateway"
+import { bindMediaToScope } from "@/lib/media/scope"
 
 export const maxDuration = 120
 export const dynamic = "force-dynamic"
@@ -15,6 +17,9 @@ const VALID_VOICES = new Set(["tongtong", "chuichui", "xiaochen", "jam", "kazi",
  * semitones on top of the character's shift (-6…+6).
  */
 export async function POST(req: NextRequest) {
+  let scopeKey: string
+  try { scopeKey = scopeKeyForAuthorization(getSurvibeAuthorization(req)) }
+  catch (error) { return NextResponse.json({ error: error instanceof Error ? error.message : "Unauthorized." }, { status: 401 }) }
   const body = await req.json().catch(() => null)
   const text = typeof body?.text === "string" ? body.text : ""
   const speed = typeof body?.speed === "number" && Number.isFinite(body.speed) ? body.speed : 1.0
@@ -40,7 +45,7 @@ export async function POST(req: NextRequest) {
   }
 
   try {
-    const { buffer, mimeType } = await speak(text, voice, speed, semitones)
+    const { buffer, mimeType } = await speak(text, voice, speed, semitones, getSurvibeAuthorization(req))
 
     let mediaId: string | null = null
     if (save) {
@@ -52,6 +57,7 @@ export async function POST(req: NextRequest) {
           mimeType,
         },
       })
+      await bindMediaToScope(row.id, scopeKey)
       mediaId = row.id
     }
 
@@ -67,6 +73,6 @@ export async function POST(req: NextRequest) {
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err)
     console.error("[media/tts]", message)
-    return NextResponse.json({ error: message }, { status: 500 })
+    return NextResponse.json({ error: message, ...(err instanceof SurvibeGatewayError && err.approvalId ? { approvalRequired: true, approvalId: err.approvalId } : {}) }, { status: err instanceof SurvibeGatewayError ? err.status : 503 })
   }
 }

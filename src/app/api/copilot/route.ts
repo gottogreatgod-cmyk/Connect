@@ -1,10 +1,13 @@
 import { NextResponse } from 'next/server'
 import { getZAI } from '@/lib/sdk'
+import { getSurvibeAuthorization, scopeKeyForAuthorization, SurvibeGatewayError } from '@/lib/survibe-gateway'
 import {
   createPipelineJob,
   failJob,
+  requirePipelineApproval,
   finishJob,
   getPipelineJob,
+  getPipelineJobForScope,
   updateStep,
   type PipelineStep,
 } from '@/lib/jobs'
@@ -117,7 +120,7 @@ interface BuildBody {
   vlmDescription?: string
 }
 
-async function runBuildJob(jobId: string, body: BuildBody) {
+async function runBuildJob(jobId: string, body: BuildBody, authorization: string | null) {
   const job = getPipelineJob(jobId)
   if (!job) return
   const brief = (body.brief ?? '').trim().slice(0, 1500)
@@ -129,13 +132,15 @@ async function runBuildJob(jobId: string, body: BuildBody) {
     if (readerIndex >= 0 && body.url) {
       updateStep(jobId, readerIndex, { status: 'running' })
       try {
-        const zai = await getZAI()
+        const zai = await getZAI(authorization)
         const read = await zai.functions.invoke('page_reader', { url: body.url })
         if (read?.data?.html) {
           siteContext = `EXISTING WEBSITE CONTENT (${body.url}, title: ${read.data.title ?? ''}):\n${htmlToText(read.data.html)}`
         }
         updateStep(jobId, readerIndex, { status: 'done' })
       } catch (err) {
+        // Never swallow Survibe auth, policy, budget or approval responses.
+        if (err instanceof SurvibeGatewayError) throw err
         updateStep(jobId, readerIndex, {
           status: 'done',
           detail: 'site unreachable — continuing without it',
@@ -150,7 +155,7 @@ async function runBuildJob(jobId: string, body: BuildBody) {
     if (searchIndex >= 0 && body.research) {
       updateStep(jobId, searchIndex, { status: 'running' })
       try {
-        const zai = await getZAI()
+        const zai = await getZAI(authorization)
         // Search engines reject long natural briefs — use the first clean sentence
         const searchQuery = brief.split(/[.—\n;]/)[0].trim().slice(0, 80)
         const results = await zai.functions.invoke('web_search', {
@@ -165,6 +170,8 @@ async function runBuildJob(jobId: string, body: BuildBody) {
         }
         updateStep(jobId, searchIndex, { status: 'done', detail: `${results?.length ?? 0} sources` })
       } catch (err) {
+        // Never turn a Survibe denial, budget block or approval into a silent skip.
+        if (err instanceof SurvibeGatewayError) throw err
         updateStep(jobId, searchIndex, { status: 'done', detail: 'skipped' })
         console.error('[copilot] web_search failed:', err)
       }
@@ -200,7 +207,7 @@ Respond with STRICT JSON only — no markdown fences, no commentary. Shape:
 
     const userPrompt = `CATALOG:\n${JSON.stringify(buildCatalogForPrompt())}\n\nBRIEF:\n${brief}${context ? `\n\nCONTEXT:\n${context}` : ''}`
 
-    const zai = await getZAI()
+    const zai = await getZAI(authorization)
     let plan: Plan | undefined
     let lastError: unknown
     for (let attempt = 0; attempt < 2 && !plan; attempt++) {
@@ -269,6 +276,8 @@ Respond with STRICT JSON only — no markdown fences, no commentary. Shape:
             const url = response.results?.[0]?.original_url
             return url ? { propKey, url } : null
           } catch (err) {
+            // Provider failures can be optional; Survibe governance failures cannot.
+            if (err instanceof SurvibeGatewayError) throw err
             console.error('[copilot] image sourcing failed:', err)
             return null
           }
@@ -341,18 +350,22 @@ Respond with STRICT JSON only — no markdown fences, no commentary. Shape:
     job?.steps.forEach((step, index) => {
       if (step.status === 'running') updateStep(jobId, index, { status: 'error' })
     })
+    if (error instanceof SurvibeGatewayError && error.approvalRequired) {
+      requirePipelineApproval(jobId, error.approvalId, error.message)
+      return
+    }
     failJob(jobId, error instanceof Error ? error.message : 'The build failed.')
   }
 }
 
 /* ------------------------------ Rewrite mode ------------------------------ */
 
-async function rewriteProps(instance: ModuleInstance): Promise<Record<string, unknown>> {
+async function rewriteProps(instance: ModuleInstance, authorization: string | null): Promise<Record<string, unknown>> {
   const definition = getCatalogModule(instance.moduleId)
   const variant = getCatalogVariant(instance.moduleId, instance.variantId)
   if (!definition || !variant) throw new Error('Unknown module.')
 
-  const zai = await getZAI()
+  const zai = await getZAI(authorization)
   const systemPrompt = `You improve the copy of one website module. You receive the module name, its design path, and its current props as JSON.
 
 Return STRICT JSON only — no markdown, no commentary — shaped exactly: { "props": { … } }
@@ -389,6 +402,8 @@ Rules:
 
 export async function POST(request: Request) {
   try {
+    const scopeKey = scopeKeyForAuthorization(getSurvibeAuthorization(request));
+    const authorization = getSurvibeAuthorization(request);
     const body = (await request.json()) as BuildBody & {
       mode?: 'build' | 'rewrite'
       instance?: ModuleInstance
@@ -398,7 +413,7 @@ export async function POST(request: Request) {
       if (!body.instance?.moduleId) {
         return NextResponse.json({ error: 'An instance is required.' }, { status: 400 })
       }
-      const props = await rewriteProps(body.instance)
+      const props = await rewriteProps(body.instance, authorization)
       return NextResponse.json({ props })
     }
 
@@ -425,25 +440,28 @@ export async function POST(request: Request) {
       status: 'pending',
     })
 
-    const jobId = createPipelineJob(steps)
-    void runBuildJob(jobId, { ...body, brief })
+    const jobId = createPipelineJob(steps, scopeKey)
+    void runBuildJob(jobId, { ...body, brief }, authorization)
 
     return NextResponse.json({ jobId }, { status: 202 })
   } catch (error) {
     console.error('[api/copilot POST]', error)
     return NextResponse.json(
-      { error: error instanceof Error ? error.message : 'Could not start the build.' },
-      { status: 500 },
+      { error: error instanceof Error ? error.message : 'Could not start the build.', ...(error instanceof SurvibeGatewayError && error.approvalId ? { approvalRequired: true, approvalId: error.approvalId } : {}) },
+      { status: error instanceof SurvibeGatewayError ? error.status : 503 },
     )
   }
 }
 
 export async function GET(request: Request) {
+  let scopeKey: string
+  try { scopeKey = scopeKeyForAuthorization(getSurvibeAuthorization(request)) }
+  catch (error) { return NextResponse.json({ error: error instanceof Error ? error.message : 'Unauthorized.' }, { status: 401 }) }
   const jobId = new URL(request.url).searchParams.get('jobId')
   if (!jobId) {
     return NextResponse.json({ error: 'A jobId is required.' }, { status: 400 })
   }
-  const job = getPipelineJob(jobId)
+  const job = getPipelineJobForScope(jobId, scopeKey)
   if (!job) {
     return NextResponse.json(
       { status: 'error', error: 'Job not found — it may have expired. Please build again.' },
@@ -457,5 +475,7 @@ export async function GET(request: Request) {
     composition: job.status === 'done' ? result?.composition ?? null : null,
     siteName: job.status === 'done' ? result?.siteName ?? null : null,
     error: job.error ?? null,
+    approvalRequired: job.status === 'approval_required',
+    approvalId: job.status === 'approval_required' ? job.approvalId : undefined,
   })
 }

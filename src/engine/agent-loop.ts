@@ -32,7 +32,7 @@
  *     multi-call loop → single grounded call → deterministic scorer
  */
 
-import ZAI from "z-ai-web-dev-sdk";
+import SurvibeGateway, { type SurvibeSdkClient } from "@/lib/survibe-sdk";
 import { db } from "@/lib/db";
 import { TEMPLATES, findTemplate, industryOf } from "./registry";
 import { PERSONALITIES } from "./motion-craft";
@@ -90,6 +90,8 @@ export interface EngineInput {
   messages: { role: "user" | "assistant"; content: string }[];
   context: EngineContext;
   hint?: "site" | null;
+  /** Authenticated caller bearer forwarded to Survibe; never persisted in agent memory or telemetry. */
+  authorization?: string | null;
   /** STREAMING: fires the moment each loop step completes — the route
    *  forwards it over NDJSON so the client watches the loop live and the
    *  gateway never times out on a silent long-running request. */
@@ -179,7 +181,7 @@ function parseJson(raw: string): Record<string, unknown> | null {
   }
 }
 
-async function complete(zai: Awaited<ReturnType<typeof ZAI.create>>, system: string, user: string): Promise<string> {
+async function complete(zai: SurvibeSdkClient, system: string, user: string): Promise<string> {
   /* one quiet retry on 429s — the parallel round fires three calls and
      the API occasionally throttles; a short backoff absorbs it without
      the user ever knowing */
@@ -429,7 +431,7 @@ export async function runEngine(input: EngineInput): Promise<EngineResult> {
     t0,
   );
 
-  const zai = await ZAI.create();
+  const zai = await SurvibeGateway.create(input.authorization);
   const lastUser = [...input.messages].reverse().find((m) => m.role === "user");
   const userTurn = lastUser?.content ?? "";
 

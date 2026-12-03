@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server'
-import ZAI from 'z-ai-web-dev-sdk'
+import { getSurvibeAuthorization } from "@/lib/survibe-gateway";
+import SurvibeGateway, { SurvibeGatewayError } from "@/lib/survibe-sdk"
 
 type ChatMessage = {
   role: 'user' | 'assistant'
@@ -43,7 +44,7 @@ export async function POST(request: Request) {
       )
     }
 
-    const zai = await ZAI.create()
+    const zai = await SurvibeGateway.create(getSurvibeAuthorization(request))
 
     const completion = await zai.chat.completions.create({
       messages: [
@@ -76,7 +77,7 @@ export async function POST(request: Request) {
             ? error.message
             : 'Failed to get a response from the AI.',
       },
-      { status: 500 }
+      { status: error instanceof SurvibeGatewayError ? error.status : 503 }
     )
   }
 }
