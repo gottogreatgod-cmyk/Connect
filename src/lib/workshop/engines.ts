@@ -113,9 +113,9 @@ export const WORKSHOP_ENGINE_CATALOG: EngineCapability[] = [
   {
     id: "three",
     name: "Three.js",
-    version: "0.128.0-current-project-baseline",
+    version: "0.128.0-existing-prototype-baseline",
     license: "MIT",
-    status: "integrated",
+    status: "adapter-ready",
     capabilities: ["3d-preview", "scene-graph"],
     upstream: "https://github.com/mrdoob/three.js",
     integrationMode: "native-adapter",
