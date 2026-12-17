@@ -253,6 +253,25 @@ function loadPersisted(): BuilderState {
   }
   try {
     if (typeof window === "undefined" || typeof sessionStorage === "undefined") return fallback
+    if (new URLSearchParams(location.search).get("scope") === "1") {
+      const transfer = sessionStorage.getItem("survibe.handoff.v1")
+      if (transfer && transfer.length < 32768) {
+        const input = JSON.parse(transfer)
+        if (typeof input?.brief === "string") {
+          const field = (x: unknown, max: number) => typeof x === "string" ? x.slice(0, max) : ""
+          const incoming = {
+            ...fallback,
+            name: field(input.name, 64),
+            city: field(input.city, 55),
+            pitch: field(input.pitch, 260),
+            brief: field(input.brief, 15000),
+          }
+          sessionStorage.removeItem("survibe.handoff.v1")
+          persist(incoming)
+          return incoming
+        }
+      }
+    }
     const raw = sessionStorage.getItem(SS_KEY)
     if (!raw) return fallback
     const parsed = JSON.parse(raw) as BuilderState

@@ -1,15 +1,19 @@
 "use client";
 
-/**
- * The system's single route — everything lives here.
- *
- * <GrowthOS /> mounts the merged OS: the hash-path router (home · builder ·
- * AI Studio · Motion Lab · sources · library · catalogue · playbook ·
- * forge · site), the edition skin, the FX finishes and the command
- * palette. See src/engine/nav.ts for the full address grammar.
- */
+import { useEffect, useSyncExternalStore } from "react";
 import { GrowthOS } from "@/shell/growth-os";
 
+function subscribe(ready: () => void) {
+  window.addEventListener("hashchange", ready);
+  return () => window.removeEventListener("hashchange", ready);
+}
+function connectWorkspace() {
+  return location.hash.startsWith("#/") || new URLSearchParams(location.search).get("workspace") === "connect";
+}
 export default function Page() {
-  return <GrowthOS />;
+  const internal = useSyncExternalStore(subscribe, connectWorkspace, () => false);
+  useEffect(() => {
+    if (!connectWorkspace()) location.replace("/survibe/index.html");
+  }, []);
+  return internal ? <GrowthOS /> : <a href="/survibe/index.html">Open Survibe Studio</a>;
 }
